@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -81,6 +82,7 @@ import kotlinx.serialization.json.JsonObject
 
 private const val DIAGNOSTIC_LINES = 200
 private const val KEY_BLOCKED = "blocked_permissions"
+private const val KEY_AWAITING_SWITCH = "awaiting_install_switch"
 
 /** m:ss, or h:mm:ss from an hour. */
 private fun clock(ms: Long): String {
@@ -97,6 +99,9 @@ class MainActivity : ComponentActivity() {
         OrbitService.start(this, OrbitService.ACTION_ENSURE_BLE, source = "permission result")
     }
     private val permissionTick = mutableIntStateOf(0)
+
+    /** Taps on the update notification while this screen exists. */
+    private val updateTick = mutableIntStateOf(0)
     private val uiPrefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
 
     private fun blockedPermissions(): Set<String> = uiPrefs.getStringSet(KEY_BLOCKED, null).orEmpty()
@@ -106,8 +111,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val orbit = Orbit.get(this)
         OrbitService.start(this, source = "app opened")
-        // A recreated activity's intent was handled by its first instance.
-        if (savedInstanceState == null) handleUpdateIntent(intent)
+        if (savedInstanceState?.getBoolean(KEY_AWAITING_SWITCH) == true) Updater.get(this).awaitSwitch()
         setContent {
             val dark = isSystemInDarkTheme()
             val colors = when {
@@ -126,12 +130,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleUpdateIntent(intent)
+        if (intent.action == Updater.ACTION_UPDATE) updateTick.intValue++
     }
 
-    /** The update notification's tap. */
-    private fun handleUpdateIntent(intent: Intent?) {
-        if (intent?.action == Updater.ACTION_UPDATE) Updater.get(this).update(this)
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_AWAITING_SWITCH, Updater.get(this).state.value == UpdateState.Disallowed)
     }
 
     override fun onResume() {
@@ -172,7 +176,8 @@ class MainActivity : ComponentActivity() {
         val name by orbit.deviceNameFlow.collectAsStateWithLifecycle()
         val updater = remember { Updater.get(this) }
         val update by updater.offer.collectAsStateWithLifecycle()
-        val updateAttempt by updater.attempt.collectAsStateWithLifecycle()
+        val updateState by updater.state.collectAsStateWithLifecycle()
+        val updated by updater.updated.collectAsStateWithLifecycle()
         var nameDraft by remember { mutableStateOf(orbit.customName ?: "") }
         var resumeTick by remember { mutableStateOf(0) }
         val owner = LocalLifecycleOwner.current
@@ -181,6 +186,9 @@ class MainActivity : ComponentActivity() {
             owner.lifecycle.addObserver(obs)
             onDispose { owner.lifecycle.removeObserver(obs) }
         }
+        LaunchedEffect(resumeTick, updateState) { updater.resume(this@MainActivity) }
+        val list = rememberLazyListState()
+        LaunchedEffect(updateTick.intValue) { if (updateTick.intValue > 0) list.scrollToItem(0) }
         val granted = remember(resumeTick, connected) { listenerGranted() }
         val missing = remember(resumeTick, permissionTick.intValue) { missingPermissions() }
         val blocked = missing.isNotEmpty() && missing.all { it in blockedPermissions() && !shouldShowRequestPermissionRationale(it) }
@@ -233,36 +241,15 @@ class MainActivity : ComponentActivity() {
         LazyColumn(
             // The status bar has no scrim: scroll beneath it would put text under its icons.
             Modifier.fillMaxSize().padding(top = bars.calculateTopPadding()),
+            state = list,
             contentPadding = PaddingValues(
                 start = bars.calculateStartPadding(dir) + 16.dp, end = bars.calculateEndPadding(dir) + 16.dp,
                 top = 16.dp, bottom = bars.calculateBottomPadding() + 16.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            update?.let { u ->
-                item {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Update available: v${u.version} (installed ${BuildConfig.VERSION_NAME})", fontWeight = FontWeight.Bold)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { updater.update(this@MainActivity) }) { Text("Update") }
-                                TextButton(onClick = { updater.dismiss() }) { Text("Not now") }
-                            }
-                            updateAttempt?.takeIf { it.version == u.version }?.let {
-                                Text(
-                                    if (it.opened) {
-                                        "Downloading in your browser - open the file when it finishes to install. " +
-                                            "If Android asks, allow your browser to install apps."
-                                    } else {
-                                        "No browser could open the download. Get it from github.com/latekvo/orbit/releases."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            update?.let { u -> item { UpdateCard(this@MainActivity, updater, u.version, updateState) } }
+            if (updated && update == null) item { UpdatedCard(updater) }
             item {
                 Text("Orbit", style = MaterialTheme.typography.headlineMedium)
                 Text("$name · ${orbit.deviceId}", style = MaterialTheme.typography.bodySmall)
