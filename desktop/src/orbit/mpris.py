@@ -22,8 +22,10 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
 
+from . import logs
 from .client import ApiError, LocalClient
-from .paths import socket_path, write_private
+from .instance import Unreplaceable, only_one
+from .paths import frontend_lock, socket_path, write_private
 
 log = logging.getLogger("orbit.mpris")
 
@@ -678,12 +680,11 @@ async def _amain(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="orbit-mpris", description="Expose orbitd's phone media as MPRIS players.")
     parser.add_argument("--socket", type=Path, help="orbitd socket (default: $ORBIT_SOCKET, else the platform path)")
+    parser.add_argument("--replace", action="store_true", help="end the orbit-mpris that runs now and take its place")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
     args.socket = args.socket or socket_path()
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO, format="orbit-mpris: %(levelname)s %(message)s"
-    )
+    logs.setup(logging.DEBUG if args.verbose else logging.INFO, "orbit-mpris: %(levelname)s %(message)s")
     if not sys.platform.startswith("linux"):
         print(f"orbit-mpris: MPRIS is a Linux D-Bus interface; not supported on {sys.platform}", file=sys.stderr)
         return 2
@@ -692,6 +693,14 @@ def main(argv: list[str] | None = None) -> int:
     except ImportError:
         print("orbit-mpris: the dbus-fast package is not installed", file=sys.stderr)
         return 2
-    with contextlib.suppress(KeyboardInterrupt):
-        return asyncio.run(_amain(args))
+    try:
+        with only_one(frontend_lock("mpris", args.socket), args.replace), contextlib.suppress(KeyboardInterrupt):
+            return asyncio.run(_amain(args))
+    except Unreplaceable as e:
+        print(f"orbit-mpris: {e}", file=sys.stderr)
+        return 1
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

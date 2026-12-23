@@ -219,6 +219,12 @@ class ApiServer:
                 return await d.api_audio_start(params)
             case "audio.stop":
                 return await d.api_audio_stop(params)
+            case "update.check":
+                return await d.updates.check()
+            case "update.install":
+                return await d.updates.install()
+            case "update.dismiss":
+                return d.updates.dismiss()
         raise ApiError("bad_request", f"unknown method {method!r}")
 
 
