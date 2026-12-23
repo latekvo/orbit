@@ -183,7 +183,7 @@ def summary(devices: list[Mapping[str, Any]]) -> str:
         return f"Allow it on {', '.join(asking)}..."
     playing = [(name, a) for name, a in streams if a["state"] == "on"]
     if silent := next((a["silentApp"] for _, a in playing if a.get("silentApp")), None):
-        return f"{silent} doesn't let other apps capture its sound"
+        return f"{silent} blocks capturing its sound"
     if playing:
         whose = " and ".join(f"{name}'s" for name, _ in playing)
         return f"Playing {whose} sound"

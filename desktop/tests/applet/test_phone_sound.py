@@ -4,16 +4,18 @@ import pytest
 from applet_helpers import make_mock
 from mock_orbitd import AUDIO_DECLINED, GALAXY_TAB, PIXEL_8, WORK_PHONE
 from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtWidgets import QLabel
 
 from orbit.applet import icons, model
 from orbit.applet import panel as panel_mod
+from orbit.applet.cards import ElidedLabel
 from orbit.applet.client import DaemonClient
 from orbit.applet.model import AudioButton, AudioPhone
 from orbit.applet.panel import Panel
 from orbit.applet.theme import LIGHT
 from orbit.applet.tray import TrayController
 
-SILENT = "Spotify doesn't let other apps capture its sound"
+SILENT = "Spotify blocks capturing its sound"
 
 
 def audio(state="off", problem=None, silent=None):
@@ -348,7 +350,19 @@ def test_silent_app_is_named(qtbot, client, mock):
     click(qtbot, panel)
     qtbot.waitUntil(lambda: status(panel) == (SILENT, "time"), timeout=2000)
     assert panel.status.toolTip() == SILENT
+    assert panel.status.text() == SILENT  # not elided
     assert panel.sound.toolTip() == "Stop playing Pixel 8's sound"
+
+
+def test_app_names_are_not_markup(qtbot):
+    label = ElidedLabel("<b>Radio</b>")
+    qtbot.addWidget(label)
+    plain = QLabel("<b>Radio</b>")
+    plain.setTextFormat(Qt.TextFormat.PlainText)
+    qtbot.addWidget(plain)
+    for w in (label, plain):
+        w.resize(200, 20)
+    assert label.grab().toImage() == plain.grab().toImage()
 
 
 def test_problem_shows_for_a_while_once(qtbot, client, mock, monkeypatch):
