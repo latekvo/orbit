@@ -74,7 +74,7 @@ class PhoneAudio(private val context: Context, private val orbit: Orbit) : Audio
             Notification.Builder(context, CHANNEL_AUDIO_REQUEST)
                 .setSmallIcon(R.drawable.ic_orbit)
                 .setContentTitle("Play sound on $computer?")
-                .setContentText("Tap to allow it. Android will ask to share your screen, but only the sound is shared.")
+                .setContentText("Tap to allow. Only the sound is shared, though Android will ask about your screen.")
                 .setStyle(Notification.BigTextStyle())
                 .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(true)

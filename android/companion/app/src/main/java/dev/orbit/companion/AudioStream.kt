@@ -183,7 +183,7 @@ class AudioStream(
     @Synchronized
     fun refused(noPermission: Boolean = false) {
         val a = ask ?: return
-        platform.log("${a.peer.name} refused" + if (noPermission) " (no permission to record audio)" else "")
+        platform.log("refused for ${a.peer.name}" + if (noPermission) " (no permission to record audio)" else "")
         if (noPermission) ended = a.peer.id to AudioView.NO_PERMISSION
         answer(a, AudioReason.DECLINED)
     }
