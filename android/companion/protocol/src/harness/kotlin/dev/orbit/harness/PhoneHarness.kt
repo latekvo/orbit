@@ -4,12 +4,15 @@ import dev.orbit.companion.UnauthenticatedSessions
 import dev.orbit.protocol.ActivityHub
 import dev.orbit.protocol.ActivityPublisher
 import dev.orbit.protocol.Art
+import dev.orbit.protocol.AudioState
 import dev.orbit.protocol.ByteStream
 import dev.orbit.protocol.KeyPair
+import dev.orbit.protocol.Pcm
 import dev.orbit.protocol.Peer
 import dev.orbit.protocol.ResponderSession
 import dev.orbit.protocol.SessionHost
 import dev.orbit.protocol.SessionTimeouts
+import dev.orbit.protocol.SilenceGate
 import dev.orbit.protocol.SocketByteStream
 import dev.orbit.protocol.b64d
 import dev.orbit.protocol.b64e
@@ -23,6 +26,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -40,6 +44,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.system.exitProcess
 
@@ -77,6 +83,9 @@ class PhoneHarness(private val opts: Map<String, String>) : SessionHost {
     )
     @Volatile private var autoAccept = opts["auto-accept"]?.toBoolean() ?: false
     @Volatile private var actionDelayMs = opts["action-delay-ms"]?.toLong() ?: 0
+    private val offerAudio = opts["audio"]?.toBoolean() ?: false
+    private val audioThread = Executors.newSingleThreadExecutor { r -> Thread(r, "audio").apply { isDaemon = true } }
+    private val gate = SilenceGate() // audio thread only
     private val actionCounts = ConcurrentHashMap<String, AtomicInteger>()
     @Volatile private var server: ServerSocket? = null
     private var port = opts["port"]?.toInt() ?: 0
@@ -149,7 +158,7 @@ class PhoneHarness(private val opts: Map<String, String>) : SessionHost {
     }
 
     private fun startSession(stream: ByteStream, transport: String, address: String, remotePort: Int) {
-        val session = ResponderSession(stream, transport, identity, name, "android", hub, this, scheduler, timeouts = timeouts)
+        val session = ResponderSession(stream, transport, identity, name, "android", hub, this, scheduler, timeouts = timeouts, offerAudio = offerAudio)
         unauthenticated.admit(session.id, address)?.let { evicted ->
             this.evicted.incrementAndGet()
             emit("evicted", "session" to evicted, "for" to session.id, "address" to address)
@@ -200,23 +209,35 @@ class PhoneHarness(private val opts: Map<String, String>) : SessionHost {
         if (delay <= 0) done(true, null) else scheduler.schedule({ done(true, null) }, delay, TimeUnit.MILLISECONDS)
     }
 
+    override fun audioReady(session: ResponderSession) = emit("audio_ready", "session" to session.id, "peer" to session.peer?.id)
+
+    override fun audioStart(session: ResponderSession) = emit("audio_start", "session" to session.id, "peer" to session.peer?.id)
+
+    override fun audioStop(session: ResponderSession, reason: String?) =
+        emit("audio_stop", "session" to session.id, "peer" to session.peer?.id, "reason" to reason)
+
     // --- commands ---
 
     fun command(c: JsonObject) {
+        val target = c["session"]?.jsonPrimitive?.long
+        fun targets() = sessions.values.filter { target == null || it.id == target }
         when (c.str("cmd")) {
             "upsert" -> hub.upsert(withUpdated(c["activity"]!!.jsonObject), arts(c))
             "publish" -> publisher.submit(c["activity"]!!.jsonObject, arts(c))
             "remove" -> hub.remove(c.str("id")!!)
-            "decide" -> {
-                val target = c["session"]?.jsonPrimitive?.long
-                sessions.values.filter { target == null || it.id == target }
-                    .filter { it.state == ResponderSession.State.PAIRING && it.localDecision == null }
-                    .forEach { it.decidePairing(c["accept"]!!.jsonPrimitive.boolean) }
-            }
+            "decide" -> targets()
+                .filter { it.state == ResponderSession.State.PAIRING && it.localDecision == null }
+                .forEach { it.decidePairing(c["accept"]!!.jsonPrimitive.boolean) }
             "auto_accept" -> autoAccept = c["value"]!!.jsonPrimitive.boolean
             "action_delay" -> actionDelayMs = c["ms"]!!.jsonPrimitive.long
             "art_burst" -> artBurst(c)
             "churn" -> churn(c)
+            "audio_state" -> {
+                val state = AudioState.valueOf(c.str("state")!!.uppercase())
+                targets().filter { it.audio }.forEach { it.sendAudioState(state, c.str("reason"), c.str("silentApp")) }
+            }
+            "audio_tone" -> audioThread.execute { tone(c, ::targets) }
+            "audio_silence" -> audioThread.execute { targets().forEach { it.sendAudio(ByteArray(0)) } }
             "shutdown" -> sessions.values.forEach { it.shutdown(c.str("reason") ?: "harness shutdown") }
             "close_sessions" -> sessions.values.forEach { it.close(c.str("reason") ?: "harness close") }
             "stop_server" -> stopServer()
@@ -282,6 +303,32 @@ class PhoneHarness(private val opts: Map<String, String>) : SessionHost {
                 ),
             )
         }
+    }
+
+    /**
+     * Streams [c]'s `ms` of a stereo sine (`hz`, peak `level` of full scale; level 0 is silence)
+     * through the app's [SilenceGate] at the rate it plays, or with `burst` all at once.
+     */
+    private fun tone(c: JsonObject, targets: () -> List<ResponderSession>) {
+        val hz = c["hz"]?.jsonPrimitive?.double ?: 440.0
+        val peak = (c["level"]?.jsonPrimitive?.double ?: 0.25) * Short.MAX_VALUE
+        val chunks = c["ms"]!!.jsonPrimitive.int / Pcm.CHUNK_MS
+        val burst = c["burst"]?.jsonPrimitive?.boolean ?: false
+        val frames = Pcm.CHUNK_BYTES / 4
+        val start = System.nanoTime()
+        repeat(chunks) { i ->
+            val pcm = ByteArray(Pcm.CHUNK_BYTES)
+            for (f in 0 until frames) {
+                val s = (peak * sin(2 * PI * hz * (i * frames + f) / Pcm.RATE)).toInt()
+                for (channel in 0..1) {
+                    pcm[f * 4 + channel * 2] = s.toByte()
+                    pcm[f * 4 + channel * 2 + 1] = (s shr 8).toByte()
+                }
+            }
+            if (!burst) Thread.sleep(maxOf(0, (start - System.nanoTime()) / 1_000_000 + (i + 1) * Pcm.CHUNK_MS))
+            gate.pass(pcm)?.let { out -> targets().forEach { it.sendAudio(out) } }
+        }
+        emit("audio_tone_done", "chunks" to chunks)
     }
 
     private fun stats(gc: Boolean) {
