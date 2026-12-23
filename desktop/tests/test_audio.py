@@ -138,6 +138,18 @@ def test_a_sound_shorter_than_the_buffer_is_still_played():
     assert sounding(link.out) >= 2
 
 
+def test_ending_fades_out():
+    link = Link().run(1)
+    link.buf.end()
+    link.run(0.1, sending=False)
+    assert link.steepest() < 1.5 * SLOPE
+    assert not any(link.out[-RATE // 10 :])
+    never_started = PlayoutBuffer()
+    never_started.push(TONE[: CHUNK * 4])
+    never_started.end()
+    assert not any(never_started.pull(PERIOD))
+
+
 def test_resampling_keeps_the_waveform():
     exact = [PEAK * math.sin(2 * math.pi * 5000 * i / RATE) for i in range(CHUNK)]
     pcm = array("h", (round(v) for v in exact for _ in (0, 1))).tobytes()

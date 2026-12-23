@@ -39,6 +39,8 @@ PACE_LIMIT = 300  # a chunk of n frames changes by at most n / 300
 AVERAGE_CHUNKS = 50
 FADE = _ms(5)
 DEVICE_PERIOD_MS = 10
+# How long an output still plays what it pulled.
+OUTPUT_TAIL = 0.05
 # An output that asked for nothing for this long is opened again (its device or sound server went away).
 OUTPUT_STALLED = 3.0
 
@@ -173,6 +175,12 @@ class PlayoutBuffer:
         self._buf = bytearray(_crossfade(bytes(self._buf[:fade]), bytes(rest[:fade]))) + rest[fade:]
         self._average = self.depth
         self.skipped += frames
+
+    def end(self) -> None:
+        """Fade out now; only silence follows."""
+        with self._lock:
+            self._buf = bytearray(_crossfade(bytes(self._buf[: FADE * FRAME]), b"")) if self._playing else bytearray()
+            self._ending = True
 
     def pull(self, frames: int) -> bytes:
         """The next ``frames`` to play, silence where there is no sound."""
@@ -317,6 +325,9 @@ class PhoneAudio:
         async with self._switching:
             if self._output is not None and (reopen or not self._sending):
                 output, self._output = self._output, None
+                if not self._sending:
+                    self.buffer.end()  # closing in the middle of a sound clicks
+                    await asyncio.sleep(OUTPUT_TAIL)
                 await asyncio.to_thread(output.close)
             if self._output is None and self._sending:
                 try:
