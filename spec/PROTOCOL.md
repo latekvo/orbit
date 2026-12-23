@@ -313,10 +313,11 @@ R can stream the sound the phone plays to I, which plays it through the computer
 - R's `ready` carries `"audio": true` when R can capture its sound, I's when I can play it. Neither
   does over BLE: the stream takes about 2 Mbit/s. The messages below are valid only when both did.
 - `audio_start` asks R to stream. R answers `audio_state` `asking` while its user has to allow it
-  (Android asks for every stream), then `on` or `off`. R may also go `on` unasked, when its user
-  starts the stream on the phone.
-- `audio_stop` ends the stream, or the question; R answers `off`. I sends it with
-  `"reason": "no_output"` when it has nothing to play the sound on.
+  (Android asks for every stream), then `on` or `off`; or at once with the state it is in already.
+  R may also go `on` unasked, when its user starts the stream on the phone.
+- `audio_stop` ends the stream, or the question. R answers every one with `off`, so I can tell what R
+  sent before it had the `audio_stop`. I adds `"reason": "no_output"` when it has nothing to play the
+  sound on.
 - A session starts `off`, and R sends `audio_state` on every change. R SHOULD keep a stream whose
   session dropped for 30 s: if I is back by then, R sends `on` after the `snapshot` and goes on
   without asking again.

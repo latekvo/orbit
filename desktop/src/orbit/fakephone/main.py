@@ -71,6 +71,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keepalive", type=float, default=10.0, help="ping after this many idle seconds (default 10)")
     p.add_argument("--dead-after", type=float, default=30.0, help="close after this many silent seconds (default 30)")
     p.add_argument("--pairing-timeout", type=float, default=120.0, help="abandon pairing after seconds (default 120)")
+    p.add_argument(
+        "--audio",
+        choices=("allow", "decline", "ignore", "none"),
+        default="allow",
+        help="answer to a request for the phone's sound (a tone while the music plays); none = an app without it",
+    )
     p.add_argument("-v", "--verbose", action="store_true", help="also log every message sent and received")
     return p
 
@@ -94,6 +100,7 @@ async def run(args: argparse.Namespace) -> int:
         pairing_timeout=args.pairing_timeout,
         platform=args.platform,
         prompt=TerminalPrompt() if auto_accept is None else None,
+        audio=None if args.audio == "none" else args.audio,
     )
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

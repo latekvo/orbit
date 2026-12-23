@@ -26,6 +26,7 @@ from ..paths import ensure_private_dir
 from ..proto import FrameStream, ProtocolError, device_id, initiate
 from ..store import PeerStore, PinnedPeer, load_or_create_identity
 from .api import AlreadyRunning
+from .audio import Output, Pull, open_speaker
 from .session import NO_RESPONSE, PROBE_RTTS, ActionNotSent, Session, WatchedReader, WatchedWriter
 from .timeconv import shift_local, to_local
 
@@ -206,6 +207,7 @@ class Daemon:
         action_wait: float = 5.0,
         action_deadline: float = 12.0,
         connect_deadline: float = 12.0,
+        open_audio: Callable[[Pull], Output] = open_speaker,
     ) -> None:
         from .api import ApiServer
 
@@ -230,6 +232,7 @@ class Daemon:
         self.action_wait = action_wait
         self.action_deadline = action_deadline
         self.connect_deadline = connect_deadline
+        self.open_audio = open_audio
         self.devices: dict[str, Device] = {}
         self.sessions: dict[str, Session] = {}
         self.api = ApiServer(self, socket_path)
@@ -245,6 +248,8 @@ class Daemon:
         self._dirty: set[str] = set()
         self._flush_scheduled = False
         self._bg: set[asyncio.Task] = set()
+        # Opening and closing sound outputs; never cancelled, so that none is left playing.
+        self.audio_tasks: set[asyncio.Task] = set()
         self._lock_fd: int | None = None
         self._ble_wake = asyncio.Event()
         self._clocks: tuple[float, float | None, float] | None = None
@@ -350,6 +355,7 @@ class Daemon:
         for task in list(self._bg):
             task.cancel()
         await asyncio.gather(*(s.close("orbitd shutting down", bye=True) for s in list(self.sessions.values())))
+        await asyncio.gather(*self.audio_tasks)
         if self._lan:
             await self._lan.stop()
         if self._ble:
@@ -421,6 +427,7 @@ class Daemon:
             "address": address,
             "discovered": (["lan"] if dev.lan else []) + (["ble"] if self._ble_visible(dev) else []),
             "provisional": dev.provisional,
+            "audio": s.audio.json() if s and s.paired and s.audio else None,
             "problem": dev.problem,
         }
 
@@ -1331,6 +1338,30 @@ class Daemon:
         dev.art.move_to_end(key)
         mime, raw = dev.art[key]
         return {"mime": mime, "data": base64.b64encode(raw).decode("ascii")}
+
+    async def api_audio_start(self, params: dict[str, Any]) -> bool:
+        dev = self._known(params.get("id"))
+        session = dev.session
+        if session is None:
+            raise ApiError("not_connected", dev.problem or "phone offline")
+        if not session.paired:
+            raise ApiError("not_paired", f"{dev.id} is not paired")
+        if session.audio is None:
+            if session.transport == "ble":
+                raise ApiError("failed", "the phone's sound needs Wi-Fi; it is connected over Bluetooth")
+            raise ApiError("failed", "the Orbit app on the phone cannot stream sound; update it")
+        try:
+            await session.audio.start()
+        except (ConnectionError, OSError) as e:
+            raise ApiError("not_connected", str(e)) from None
+        return True
+
+    async def api_audio_stop(self, params: dict[str, Any]) -> bool:
+        session = self._known(params.get("id")).session
+        if session and session.audio:
+            with contextlib.suppress(ConnectionError, OSError):  # a lost session has stopped anyway
+                await session.audio.stop()
+        return True
 
     def api_status(self) -> dict[str, Any]:
         return {

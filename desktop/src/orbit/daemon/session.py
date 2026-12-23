@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from ..client import ApiError
 from ..proto import ProtocolError, SecureChannel
+from .audio import PhoneAudio
 from .timeconv import now_ms
 
 if TYPE_CHECKING:
@@ -153,6 +154,8 @@ class Session:
         self.local_paired = False
         self.remote_paired = False
         self.pairing: Pairing | None = None
+        # None when the phone's sound cannot be streamed on this session (spec 5.4).
+        self.audio: PhoneAudio | None = None
         self.offset = 0
         # The phone has sent a `now`: `offset` estimates its clock.
         self.clock_known = False
@@ -238,6 +241,8 @@ class Session:
         ready: dict[str, Any] = {"t": "ready", "paired": self.local_paired, "now": now_ms(), "artParts": True}
         if art:
             ready["art"] = art
+        if self.transport == "lan":
+            ready["audio"] = True
         await self.send(ready)
         msg = await asyncio.wait_for(self.recv(), timeout)
         if msg["t"] == "error":
@@ -245,6 +250,8 @@ class Session:
         if msg["t"] != "ready":
             raise ProtocolError("bad_message", f"expected ready, got {msg['t']}")
         self.remote_paired = msg.get("paired") is True
+        if self.transport == "lan" and msg.get("audio") is True:
+            self.audio = PhoneAudio(self)
         self._note_clock(msg)
 
     def start(self) -> None:
@@ -440,6 +447,8 @@ class Session:
                 fut.set_exception(LinkDown(f"session closed: {self.close_reason}", sent=outcomes[req]))
         self.closed.set()
         self._verified.set()
+        if self.audio:
+            self.audio.close()
         self.daemon.session_closed(self)
 
     def _note_clock(self, msg: dict[str, Any]) -> int:
@@ -561,6 +570,12 @@ class Session:
             case "art":
                 if art := self._assemble_art(msg):
                     d.store_art(self, *art)
+            case "audio":
+                if self.audio:
+                    self.audio.on_chunk(msg)
+            case "audio_state":
+                if self.audio:
+                    self.audio.on_state(msg)
             case "action_result":
                 self._answered(action=msg.get("req"))
                 fut = self._pending.get(msg.get("req"))

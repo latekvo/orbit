@@ -9,6 +9,7 @@ dependencies = [
     "ifaddr>=0.2",
     "bleak>=0.22",
     "dbus-fast>=2.21; sys_platform == 'linux'",
+    "miniaudio>=1.61",
 ]
 
 [project.optional-dependencies]

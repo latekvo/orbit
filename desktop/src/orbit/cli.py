@@ -88,6 +88,8 @@ def device_line(d: dict[str, Any]) -> str:
         paired += " (provisional id from BLE advertisement)"
     seen = ",".join(d.get("discovered") or []) or "-"
     who = f"{d['name'] or '?'} ({d.get('platform') or '?'})"
+    sound = {"on": ", its sound plays here", "asking": ", waiting for it to allow its sound"}
+    state += sound.get((d.get("audio") or {}).get("state"), "")
     line = f"{d['id']}  {who}  {paired}, {state}  addr {d.get('address') or '-'}  seen {seen}"
     return line + (f"\n    problem: {d['problem']}" if d.get("problem") else "")
 
@@ -310,6 +312,44 @@ async def cmd_disconnect(c: LocalClient, args: argparse.Namespace) -> None:
     print("disconnected")
 
 
+def connected_phone(devices: list[dict[str, Any]]) -> str:
+    connected = [d["id"] for d in devices if d["paired"] and d["connected"]]
+    if len(connected) != 1:
+        raise ApiError("not_found", f"{len(connected) or 'no'} phones are connected; name one")
+    return connected[0]
+
+
+async def cmd_audio(c: LocalClient, args: argparse.Namespace) -> None:
+    dev_id = await resolve_device(c, args.device) if args.device else connected_phone(await c.call("devices.list"))
+    if args.what == "stop":
+        await c.call("audio.stop", {"id": dev_id})
+        print("stopped")
+        return
+    await c.call("audio.start", {"id": dev_id})
+    await c.call("subscribe")
+    told = False
+    async for event, data in c.events():
+        if event != "devices.changed":
+            continue
+        dev = next((d for d in data["devices"] if d["id"] == dev_id), None)
+        audio = (dev or {}).get("audio")
+        if not audio:
+            raise ApiError("not_connected", "the phone is gone")
+        if audio["state"] == "on":
+            print(f"playing the sound of {dev['name']}" + silent_note(audio))
+            return
+        if audio["state"] == "off":
+            raise ApiError("failed", audio["problem"] or "stopped")
+        if not told:
+            told = True
+            print(f"allow it on {dev['name']}...", flush=True)
+    raise ConnectionError("orbitd closed the connection")
+
+
+def silent_note(audio: dict[str, Any]) -> str:
+    return f" (silent: {audio['silentApp']} forbids capturing its sound)" if audio["silentApp"] else ""
+
+
 async def cmd_forget(c: LocalClient, args: argparse.Namespace) -> None:
     dev_id = await resolve_device(c, args.device)
     await c.call("devices.forget", {"id": dev_id})
@@ -348,6 +388,7 @@ COMMANDS = {
     "pair": cmd_pair,
     "activities": cmd_activities,
     "action": cmd_action,
+    "audio": cmd_audio,
     "disconnect": cmd_disconnect,
     "forget": cmd_forget,
     "watch": cmd_watch,
@@ -378,6 +419,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("action")
     s.add_argument("value", nargs="?", help="optional value (integers are sent as numbers unless --string)")
     s.add_argument("--string", action="store_true", help="always send the value as a string")
+    s = sub.add_parser("audio", help="play the phone's sound on this computer")
+    s.add_argument("what", choices=("start", "stop"))
+    s.add_argument("device", nargs="?", help="default: the one connected phone")
     s = sub.add_parser("disconnect", help="disconnect (until `orbit connect`)")
     s.add_argument("device")
     s = sub.add_parser("forget", help="unpair and remove all data of a device")

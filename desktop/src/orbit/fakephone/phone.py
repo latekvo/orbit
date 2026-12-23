@@ -17,6 +17,7 @@ from ..store import PeerStore, PinnedPeer, load_or_create_identity
 from .art import art_key, image_mime
 from .mdns import Advertiser
 from .models import ActionError, Chat, Download, Media, Model, Timer, now_ms
+from .sound import Sound
 
 DEFAULT_PORT = 47820
 FLUSH_TIMEOUT = 2.0
@@ -57,6 +58,7 @@ class Session:
         self.remote_decision: bool | None = None
         self._sent_art: set[str] = set()
         self._art_parts = False  # the laptop reassembles art sent in parts (spec 5.3)
+        self.audio = False  # both sides offered the phone's sound (spec 5.4)
         # Art frames go out while no other message waits, one per ping round trip (spec 5.3).
         self._art_out: deque[dict[str, Any]] = deque()
         self._art_ping: int | None = None
@@ -122,6 +124,8 @@ class Session:
         for activity in activities:
             self._send_art_for(activity)
         self.send({"t": "snapshot", "now": now, "activities": activities})
+        if self.phone.sound:
+            self.phone.sound.session_paired(self)
 
     async def _writer(self) -> None:
         while True:
@@ -172,6 +176,7 @@ class Session:
             if isinstance(art, list):  # art the laptop already holds (spec 3.4): not resent
                 self._sent_art.update(k for k in art if isinstance(k, str))
             self._art_parts = msg.get("artParts") is True
+            self.audio = self.phone.sound is not None and msg.get("audio") is True
             self._on_ready(msg.get("paired") is True)
         elif t == "ping":
             self.send({"t": "pong", "req": msg.get("req")})
@@ -195,6 +200,10 @@ class Session:
             self.phone._handle_action(self, msg)
         elif t == "unpair":
             self.phone._unpair(self)
+        elif t == "audio_start" and self.audio:
+            self.phone.sound.requested(self)
+        elif t == "audio_stop" and self.audio:
+            self.phone.sound.stopped_by(self)
         else:
             self.phone.log.debug("session %s: ignoring unknown message %s", self.id, t)
 
@@ -327,7 +336,8 @@ class Session:
         tasks = [asyncio.create_task(c) for c in (self._writer(), self._reader(), self._watchdog())]
         writer = tasks[0]
         self._unpaired_timer = self._loop.call_later(self.phone.unpaired_timeout, self._unpaired_expired)
-        self.send({"t": "ready", "paired": self.local_ready, "now": now_ms()})
+        audio = {"audio": True} if self.phone.sound else {}
+        self.send({"t": "ready", "paired": self.local_ready, "now": now_ms(), **audio})
         try:
             await self._closing.wait()
         finally:
@@ -360,6 +370,7 @@ class FakePhone:
         unpaired_timeout: float = 30.0,
         platform: str = "android",
         prompt: Prompt | None = None,
+        audio: str | None = "allow",
     ) -> None:
         self.config_dir = Path(config_dir)
         self.name = name
@@ -401,6 +412,7 @@ class FakePhone:
         self.timer = Timer(self)
         self.chat = Chat(self)
         self.models: list[Model] = [self.media, self.download, self.timer, self.chat]
+        self.sound = Sound(self, audio) if audio else None
 
     # -- public API -------------------------------------------------------------------------------------------
 
@@ -609,6 +621,8 @@ class FakePhone:
     def _session_closed(self, session: Session) -> None:
         if session in self._sessions:
             self._sessions.remove(session)
+        if self.sound:
+            self.sound.session_closed(session)
         self.log.info("session %s closed (%r): %s", session.id, session.peer.name, session.close_reason)
         self._emit(
             "session_closed",

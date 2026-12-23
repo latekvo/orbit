@@ -105,9 +105,9 @@ phone announces new addresses, and when the computer wakes, with the activities 
 // keeps trying to get it back ("connected" is false); its last activities stay listed with
 // "stale": true meanwhile. "offline" otherwise when not connected.
 
-// audio: null unless the device is connected over the LAN, its Orbit app can stream sound and this
-// computer can play it. "asking": the phone waits for its user to allow the stream. orbitd plays
-// the sound itself, on the computer's default output. The phone can also start a stream.
+// audio: null unless the device is connected over the LAN and its Orbit app can stream sound.
+// "asking": the phone waits for its user to allow the stream. orbitd plays the sound itself, on the
+// computer's default output. The phone can also start a stream.
 
 // Provisional devices: an unpaired phone seen only via BLE advertises just the first 8 bytes
 // of its deviceId (PROTOCOL.md 1.2). It is listed with
