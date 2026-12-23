@@ -37,7 +37,7 @@ Newline-delimited JSON, one object per line, UTF-8.
 | `activities.list` | - | `[DeviceActivity]` |
 | `activities.action` | `{"device", "activity", "action", "value"?}` | `{"ok": bool, "error"?: string}`; answers within 12 s (below) |
 | `art.get` | `{"device", "key"}` | `{"mime", "data"}` (b64) |
-| `audio.start` | `{"id"}` | `true` once the phone was asked to stream its sound to this computer; what comes of it shows in the device's `audio`. `failed` when its `audio` is null |
+| `audio.start` | `{"id"}` | `true` once the phone was asked to stream its sound to this computer: the device's `audio` is `asking` by then, and shows what comes of it. `failed` when `audio` is null |
 | `audio.stop` | `{"id"}` | `true`, also when nothing was streaming |
 
 Error codes: `bad_request`, `not_found`, `not_connected`, `not_paired`, `timeout`,

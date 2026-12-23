@@ -45,11 +45,11 @@ OUTPUT_STALLED = 3.0
 PROBLEMS = {
     "declined": "Declined on the phone",
     "no_answer": "Nobody answered on the phone",
-    "cannot_ask": "The phone could not ask: allow Orbit's notifications there, or start it in Orbit on the phone",
-    "moved": "The phone's sound plays on another computer now",
+    "cannot_ask": "Open Orbit on the phone and start it there",
+    "moved": "It plays on another computer now",
     "failed": "The phone could not capture its sound",
 }
-NO_OUTPUT = "This computer has no working sound output"
+NO_OUTPUT = "This computer has no sound output"
 
 Pull = Callable[[int], bytes]
 
@@ -221,6 +221,8 @@ class PhoneAudio:
         self.problem: str | None = None
         self.silent_app: str | None = None
         self.buffer = PlayoutBuffer()
+        self._sending = False  # the phone says `on`; ``state`` follows once the output is open
+        self._silent_app: str | None = None
         self._output: Output | None = None
         self._switching = asyncio.Lock()
         # Our audio_stops whose `off` is still to come: what the phone sent before it is out of date.
@@ -230,22 +232,28 @@ class PhoneAudio:
         return {"state": self.state, "problem": self.problem, "silentApp": self.silent_app}
 
     async def start(self) -> None:
-        if self.state == "off":
+        if self.state == "off" and not self._sending:
             self._set("asking")
             await self.session.send({"t": "audio_start"})
 
     async def stop(self) -> None:
-        if self.state != "off":
+        if self.state != "off" or self._sending:
             await self._stop()
 
     async def _stop(self, problem: str | None = None, **fields: str) -> None:
         self._stops += 1
-        self._set("off", problem)
+        self._end(problem)
         await self.session.send({"t": "audio_stop", **fields})
 
     def close(self) -> None:
         """The session ended."""
-        self._set("off")
+        self._end()
+
+    def _end(self, problem: str | None = None) -> None:
+        if self._sending:
+            self._sending = False
+            self._spawn(self._switch())
+        self._set("off", problem)
 
     def on_state(self, msg: dict[str, Any]) -> None:
         state = msg.get("state")
@@ -253,13 +261,22 @@ class PhoneAudio:
             self._stops -= state == "off"
         elif state == "off":
             reason = msg.get("reason")
-            self._set("off", PROBLEMS.get(str(reason), PROBLEMS["failed"]) if reason is not None else None)
-        elif state in ("asking", "on"):
+            self._end(PROBLEMS.get(str(reason), PROBLEMS["failed"]) if reason is not None else None)
+        elif state == "asking":
+            self._end()
+            self._set("asking")
+        elif state == "on":
             app = msg.get("silentApp")
-            self._set(state, silent_app=app if state == "on" and app and isinstance(app, str) else None)
+            self._silent_app = app if app and isinstance(app, str) else None
+            if not self._sending:
+                self._sending = True
+                self.buffer = PlayoutBuffer()
+                self._spawn(self._switch())
+            elif self.state == "on":
+                self._set("on", silent_app=self._silent_app)
 
     def on_chunk(self, msg: dict[str, Any]) -> None:
-        if self.state != "on":
+        if not self._sending:
             return
         try:
             pcm = base64.b64decode(msg.get("data", ""), validate=True)
@@ -281,13 +298,10 @@ class PhoneAudio:
         name = self.session.peer.name
         if state == "on" and was != "on":
             log.info("playing the sound of %s", name)
-            self.buffer = PlayoutBuffer()
-            self._spawn(self._switch())
         elif was == "on" and state != "on":
             b = self.buffer
             delay = b.target * 1000 // RATE
             log.info("stopped playing the sound of %s: buffer %d ms, ran dry %dx", name, delay, b.dry)
-            self._spawn(self._switch())
         if problem:
             log.info("no sound from %s: %s", name, problem)
         self.session.daemon.changed("devices")
@@ -299,16 +313,20 @@ class PhoneAudio:
         task.add_done_callback(tasks.discard)
 
     async def _switch(self, reopen: bool = False) -> None:
-        """Open or close the output to match ``state``. Both can block for long, so they run on a thread."""
+        """Open or close the output as the phone sends or not. Both can block for long, so they run on a thread."""
         async with self._switching:
-            if self._output is not None and (reopen or self.state != "on"):
+            if self._output is not None and (reopen or not self._sending):
                 output, self._output = self._output, None
                 await asyncio.to_thread(output.close)
-            if self._output is not None or self.state != "on":
-                return
-            try:
-                self._output = await asyncio.to_thread(self.session.daemon.open_audio, lambda n: self.buffer.pull(n))
-            except Exception as e:  # miniaudio's own errors, or its library does not load
-                log.warning("cannot open a sound output: %s", e)
-                with contextlib.suppress(ConnectionError, OSError):
-                    await self._stop(NO_OUTPUT, reason="no_output")
+            if self._output is None and self._sending:
+                try:
+                    self._output = await asyncio.to_thread(
+                        self.session.daemon.open_audio, lambda n: self.buffer.pull(n)
+                    )
+                except Exception as e:  # miniaudio's own errors, or its library does not load
+                    log.warning("cannot open a sound output: %s", e)
+                    if self._sending:
+                        with contextlib.suppress(ConnectionError, OSError):
+                            await self._stop(NO_OUTPUT, reason="no_output")
+            if self._sending:
+                self._set("on", silent_app=self._silent_app)

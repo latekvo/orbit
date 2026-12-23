@@ -3,6 +3,7 @@
 import asyncio
 import math
 import random
+import threading
 import time
 from array import array
 
@@ -228,8 +229,7 @@ async def test_start_plays_the_phone_and_stop_closes_the_output(rig):
     phone, _, api, speaker = await rig()
     assert await sound(api) == off()
     assert await api.call("audio.start", {"id": phone.device_id}) is True
-    await until(lambda: speaker.opened)
-    assert await sound(api) == ON
+    await until(lambda: _eventually(api, ON))
     await asyncio.sleep(0.3)
     assert await speaker.hears(HZ)
 
@@ -255,11 +255,29 @@ async def test_the_sound_follows_the_music(rig):
 async def test_the_phone_can_start_and_stop_it_too(rig):
     phone, _, api, speaker = await rig()
     phone.sound.start(phone.sessions[0])
-    await until(lambda: speaker.opened)
-    assert await sound(api) == ON
+    await until(lambda: _eventually(api, ON))
     phone.sound.stop()
     await until(lambda: speaker.closed)
     assert await sound(api) == off()
+
+
+async def test_stopping_while_the_output_opens_closes_it(rig):
+    phone, daemon, api, speaker = await rig()
+    opening = threading.Event()
+
+    def slow(pull):
+        opening.wait(5)
+        return speaker(pull)
+
+    daemon.open_audio = slow
+    phone.sound.start(phone.sessions[0])
+    await phone.wait_event("audio", predicate=lambda e: e["state"] == "on")
+    await asyncio.sleep(0.1)
+    assert await sound(api) == off()
+    await api.call("audio.stop", {"id": phone.device_id})
+    opening.set()
+    await until(lambda: speaker.closed == 1)
+    assert await sound(api) == off() and phone.sound.session is None
 
 
 async def test_asking_can_be_cancelled(rig):
@@ -285,9 +303,11 @@ async def test_a_refusal_is_explained_until_the_next_start(rig):
     assert not speaker.opened
 
 
-async def test_restarting_ignores_what_the_phone_sent_before_the_stop(rig):
-    phone, daemon, api, _ = await rig(audio="ignore")
-    stream = daemon.devices[phone.device_id].session.audio
+async def test_restarting_ignores_what_the_phone_sent_before_the_stop(rig, monkeypatch):
+    phone, daemon, _, _ = await rig()
+    session = daemon.devices[phone.device_id].session
+    stream = session.audio
+    monkeypatch.setattr(session, "send", lambda msg: asyncio.sleep(0))  # the answers below are the phone's
     await stream.start()
     await stream.stop()
     await stream.start()
@@ -296,15 +316,19 @@ async def test_restarting_ignores_what_the_phone_sent_before_the_stop(rig):
     stream.on_state({"t": "audio_state", "state": "off"})  # answers our stop
     assert stream.state == "asking"
     stream.on_state({"t": "audio_state", "state": "on"})
-    assert stream.state == "on"
+    await until(lambda: stream.state == "on")
 
 
 async def test_without_an_output_the_phone_is_told(rig):
     phone, _, api, speaker = await rig()
     speaker.fail = OSError("no device")
     await api.call("audio.start", {"id": phone.device_id})
-    await until(lambda: any(k == "audio" and d["state"] == "off" for k, d in phone.history))
-    assert await sound(api) == off(audio.NO_OUTPUT)
+    states = []
+    async with asyncio.timeout(5):
+        while not states or states[-1]["state"] == "asking":
+            states.append(await sound(api))
+    assert states[-1] == off(audio.NO_OUTPUT)  # never "on"
+    await phone.wait_event("audio", predicate=lambda e: e["state"] == "off")
     assert phone.sound.session is None
 
 
@@ -331,7 +355,7 @@ async def test_a_dropped_link_resumes_without_asking(rig):
     await until(lambda: speaker.closed == 1)
     await until(lambda: speaker.opened == 2)
     assert daemon.devices[phone.device_id].session is not first
-    assert await sound(api) == ON
+    await until(lambda: _eventually(api, ON))
     await asyncio.sleep(0.3)
     assert await speaker.hears(HZ)
 
