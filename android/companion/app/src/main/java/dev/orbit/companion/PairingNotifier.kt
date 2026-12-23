@@ -13,6 +13,8 @@ import dev.orbit.protocol.ResponderSession
 const val CHANNEL_PAIRING = "pairing"
 const val CHANNEL_SERVICE = "service"
 const val CHANNEL_UPDATES = "updates"
+const val CHANNEL_AUDIO = "audio"
+const val CHANNEL_AUDIO_REQUEST = "audio_request"
 
 fun ensureChannels(context: Context) {
     val nm = context.getSystemService(NotificationManager::class.java)
@@ -23,6 +25,10 @@ fun ensureChannels(context: Context) {
     )
     nm.createNotificationChannel(NotificationChannel(CHANNEL_PAIRING, "Pairing requests", NotificationManager.IMPORTANCE_HIGH))
     nm.createNotificationChannel(NotificationChannel(CHANNEL_UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW))
+    nm.createNotificationChannel(NotificationChannel(CHANNEL_AUDIO, "Sound on a computer", NotificationManager.IMPORTANCE_LOW))
+    nm.createNotificationChannel(
+        NotificationChannel(CHANNEL_AUDIO_REQUEST, "Requests to play sound on a computer", NotificationManager.IMPORTANCE_HIGH),
+    )
 }
 
 /** High-priority notification asking the user to confirm a pairing code. */

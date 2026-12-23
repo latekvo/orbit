@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import dev.orbit.protocol.AudioReason
 import dev.orbit.protocol.ResponderSession
 import dev.orbit.protocol.POSITION_AT
 import dev.orbit.protocol.bool
@@ -170,6 +172,8 @@ class MainActivity : ComponentActivity() {
         val activities by orbit.activities.collectAsStateWithLifecycle()
         val connected by orbit.listenerConnected.collectAsStateWithLifecycle()
         val name by orbit.deviceNameFlow.collectAsStateWithLifecycle()
+        val audio by orbit.audio.view.collectAsStateWithLifecycle()
+        val muteWhilePlaying by orbit.audio.muteWhilePlaying.collectAsStateWithLifecycle()
         val updater = remember { Updater.get(this) }
         val update by updater.offer.collectAsStateWithLifecycle()
         val updateAttempt by updater.attempt.collectAsStateWithLifecycle()
@@ -356,15 +360,31 @@ class MainActivity : ComponentActivity() {
             item { Text("Paired computers", fontWeight = FontWeight.Bold) }
             if (peers.isEmpty()) item { Text("None", style = MaterialTheme.typography.bodySmall) }
             items(peers, key = { "p${it.id}" }) { p ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(p.name)
-                        Text("${p.platform} · ${p.id.take(8)}", style = MaterialTheme.typography.bodySmall)
+                Column(Modifier.fillMaxWidth()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name)
+                            Text("${p.platform} · ${p.id.take(8)}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (audio.streaming == p.id) {
+                            Button(onClick = { orbit.audio.stream.stop("in the app") }) { Text("Stop sound") }
+                        } else if (sessions.any { it.peerId == p.id && it.audio && it.state == ResponderSession.State.PAIRED }) {
+                            Button(onClick = { orbit.audio.stream.startOn(p.id) }) { Text("Play sound here") }
+                        }
+                        OutlinedButton(
+                            onClick = { forgetting = p },
+                            modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" },
+                        ) { Text("Forget") }
                     }
-                    OutlinedButton(
-                        onClick = { forgetting = p },
-                        modifier = Modifier.semantics { contentDescription = "Forget ${p.name}" },
-                    ) { Text("Forget") }
+                    audioStatus(audio, p)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            if (peers.isNotEmpty()) {
+                item {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Mute this phone while its sound plays on a computer", Modifier.weight(1f))
+                        Switch(checked = muteWhilePlaying, onCheckedChange = orbit.audio::setMuteWhilePlaying)
+                    }
                 }
             }
             item { Text("Exported activities (${activities.size})", fontWeight = FontWeight.Bold) }
@@ -396,6 +416,20 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun audioStatus(audio: AudioView, p: PinnedPeer): String? = when {
+        audio.streaming == p.id && !audio.connected -> "Connection lost. Waiting for the computer to come back."
+        audio.streaming == p.id && audio.silentApp != null -> "${audio.silentApp} does not let other apps play its sound."
+        audio.streaming == p.id -> "This phone's sound plays there."
+        audio.asking == p.id -> "Waiting for you to allow it."
+        audio.ended?.first == p.id -> when (audio.ended.second) {
+            AudioView.GONE -> "Sound stopped: the computer did not come back."
+            AudioView.NO_PERMISSION -> "Orbit needs permission to record audio: allow the microphone under Permissions in Settings."
+            AudioReason.NO_OUTPUT -> "Sound stopped: the computer has no speakers or headphones."
+            else -> "Sound stopped: this phone's sound could not be captured."
+        }
+        else -> null
     }
 
     /** Starts a settings screen; OEM screens may refuse callers, so fall back to the app details. */

@@ -45,6 +45,8 @@ data class SessionView(
     val sas: String?,
     val localDecision: Boolean?,
     val remoteDecision: Boolean?,
+    /** Can carry the phone's sound (spec 5.4). */
+    val audio: Boolean,
 )
 
 data class TransportStatus(
@@ -104,6 +106,8 @@ class Orbit private constructor(private val context: Context) : SessionHost {
         if (transports.value.serviceRunning) OrbitService.start(context, OrbitService.ACTION_RENAME, source = "rename")
     }
 
+    val audio = PhoneAudio(context, this)
+
     private val servingLock = Any()
     private var serving = false
 
@@ -114,11 +118,13 @@ class Orbit private constructor(private val context: Context) : SessionHost {
      * Stops admitting sessions, then sends `bye` on every one and closes it once flushed; returns
      * those sessions. A peer that reconnects on the `bye` is refused.
      */
-    fun stopServing(reason: String): List<ResponderSession> =
-        synchronized(servingLock) {
+    fun stopServing(reason: String): List<ResponderSession> {
+        audio.stream.shutdown()
+        return synchronized(servingLock) {
             serving = false
             sessions.values.toList()
         }.onEach { it.shutdown(reason) }
+    }
 
     /**
      * Runs a responder session over [stream] on a background thread, or closes [stream] while not
@@ -128,7 +134,7 @@ class Orbit private constructor(private val context: Context) : SessionHost {
     fun startSession(stream: ByteStream, transport: String, address: String? = null) {
         val session = ResponderSession(
             stream, transport, identity, deviceName, "android", hub, this, scheduler,
-            elapsed = SystemClock::elapsedRealtime, artSizer = artSizer,
+            elapsed = SystemClock::elapsedRealtime, artSizer = artSizer, offerAudio = transport == "lan",
         )
         synchronized(servingLock) {
             if (!serving) {
@@ -154,7 +160,7 @@ class Orbit private constructor(private val context: Context) : SessionHost {
         sessions.values.filter { it.transport == transport }.forEach { it.close(reason) }
 
     fun forget(peerId: String) {
-        peers.remove(peerId)
+        unpin(peerId)
         sessions.values.filter { it.peer?.id == peerId }.forEach { it.unpairAndClose() }
         refreshSessions()
     }
@@ -170,11 +176,13 @@ class Orbit private constructor(private val context: Context) : SessionHost {
 
     override fun unpin(peerId: String) {
         peers.remove(peerId)
+        audio.stream.forget(peerId)
     }
 
     override fun sessionChanged(session: ResponderSession) {
         if (session.state == ResponderSession.State.CLOSED && sessions.remove(session.id) != null) {
             EventLog.log("session ${session.id} closed (${session.transport}, ${session.peer?.name ?: "no peer"}): ${session.closeReason}")
+            audio.stream.closed(session)
         }
         if (session.state == ResponderSession.State.PAIRED || session.state == ResponderSession.State.CLOSED) {
             unauthenticated.release(session.id)
@@ -192,10 +200,20 @@ class Orbit private constructor(private val context: Context) : SessionHost {
         exec.perform(activity, actionId, value, done)
     }
 
+    override fun audioReady(session: ResponderSession) {
+        audio.stream.opened(session)
+        // A close that raced this is caught here.
+        if (session.state == ResponderSession.State.CLOSED) audio.stream.closed(session)
+    }
+
+    override fun audioStart(session: ResponderSession) = audio.stream.requested(session)
+
+    override fun audioStop(session: ResponderSession, reason: String?) = audio.stream.stopRequested(session, reason)
+
     private fun refreshSessions() {
         _sessions.update {
             sessions.values.sortedBy { it.id }.map {
-                SessionView(it.id, it.transport, it.peer?.id, it.peer?.name, it.state, it.sas, it.localDecision, it.remoteDecision)
+                SessionView(it.id, it.transport, it.peer?.id, it.peer?.name, it.state, it.sas, it.localDecision, it.remoteDecision, it.audio)
             }
         }
     }

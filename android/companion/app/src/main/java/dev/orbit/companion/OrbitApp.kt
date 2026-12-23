@@ -11,6 +11,7 @@ class OrbitApp : Application() {
         EventLog.init(this)
         EventLog.logProcessStart(this)
         ensureChannels(this)
+        Orbit.get(this).audio.recover()
     }
 }
 
