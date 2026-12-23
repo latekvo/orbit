@@ -28,6 +28,8 @@ RECONNECT_MAX_MS = 5000
 REQUEST_TIMEOUTS_MS = {
     "activities.action": 20_000,
     "art.get": 20_000,
+    "audio.start": 20_000,
+    "audio.stop": 20_000,
     "devices.connect": 45_000,  # BLE connect + handshake
     "devices.disconnect": 20_000,
     "devices.forget": 20_000,

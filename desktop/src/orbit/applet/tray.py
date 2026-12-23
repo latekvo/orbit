@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import icons
 from .client import DaemonClient
-from .model import bluetooth_problem, device_state, devices_summary
+from .model import bluetooth_problem, device_state, summary
 from .pairing import PairingManager
 from .panel import Panel, compute_panel_position
 from .theme import Theme
@@ -102,7 +102,7 @@ class TrayController(QObject):
             self.tray.setToolTip("Orbit - orbitd isn't responding")
             return
         ble = bluetooth_problem(c.status)
-        self.tray.setToolTip("Orbit - " + devices_summary(c.devices) + (f"\n{ble[0]}" if ble else ""))
+        self.tray.setToolTip("Orbit - " + summary(c.devices) + (f"\n{ble[0]}" if ble else ""))
 
     def toggle_panel(self) -> None:
         if self.panel.isVisible():
