@@ -74,7 +74,14 @@ async def main(args) -> int:
             log("send", at=at, msg=json.loads(raw))
             await ch.send(json.loads(raw))
 
-    task = None
+    async def keep_alive() -> None:
+        req = 0
+        while True:
+            await asyncio.sleep(10)
+            req += 1
+            await ch.send({"t": "ping", "req": req})
+
+    tasks = [asyncio.ensure_future(keep_alive())]
     deadline = time.time() + 120
     try:
         while True:
@@ -107,6 +114,8 @@ async def main(args) -> int:
             if t == "ping":
                 await ch.send({"t": "pong", "req": msg.get("req")})
                 continue
+            if t == "pong":
+                continue
             if t == "art":
                 msg["data"] = f"{len(msg['data'])} chars"
             if start is not None:
@@ -120,7 +129,7 @@ async def main(args) -> int:
                 state.pin(ch.peer)
                 start = time.time()
                 deadline = start + args.seconds
-                task = asyncio.ensure_future(script())
+                tasks.append(asyncio.ensure_future(script()))
             elif t == "unpair":
                 state.unpin(ch.peer.id)
                 break
@@ -128,7 +137,7 @@ async def main(args) -> int:
         pass
     except (ProtocolError, asyncio.IncompleteReadError, ConnectionError) as e:
         log("closed", error=str(e) or type(e).__name__, at=round(time.time() - (start or time.time()), 2))
-    if task:
+    for task in tasks:
         task.cancel()
     if args.wav:
         with wave.open(args.wav, "wb") as w:

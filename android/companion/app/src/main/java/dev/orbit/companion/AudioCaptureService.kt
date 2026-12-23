@@ -103,6 +103,8 @@ class AudioCaptureService : Service() {
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE),
             )
             .setOngoing(true)
+            // Android 15+ blanks the text of private notifications, this one too, while there is a projection.
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .addAction(Notification.Action.Builder(null, "Stop", AudioReceiver.intent(this, AudioReceiver.ACTION_STOP)).build())
             .build()
     }

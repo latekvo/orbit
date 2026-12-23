@@ -25,7 +25,13 @@ fun ensureChannels(context: Context) {
     )
     nm.createNotificationChannel(NotificationChannel(CHANNEL_PAIRING, "Pairing requests", NotificationManager.IMPORTANCE_HIGH))
     nm.createNotificationChannel(NotificationChannel(CHANNEL_UPDATES, "Updates", NotificationManager.IMPORTANCE_LOW))
-    nm.createNotificationChannel(NotificationChannel(CHANNEL_AUDIO, "Sound on a computer", NotificationManager.IMPORTANCE_LOW))
+    nm.createNotificationChannel(
+        // Not a silent channel: Android would fold it, and its Stop button, into the service's notification.
+        NotificationChannel(CHANNEL_AUDIO, "Sound on a computer", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            setSound(null, null)
+            setShowBadge(false)
+        },
+    )
     nm.createNotificationChannel(
         NotificationChannel(CHANNEL_AUDIO_REQUEST, "Requests to play sound on a computer", NotificationManager.IMPORTANCE_HIGH),
     )
