@@ -1,6 +1,6 @@
 [project]
 name = "orbit-desktop"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Desktop side of Orbit: mirror and control your phone's live activities"
 requires-python = ">=3.11"
 dependencies = [
@@ -30,9 +30,17 @@ qt = ["pytest-qt>=4.4", "PySide6-Essentials>=6.7"]
 [tool.uv]
 default-groups = ["dev", "qt"]
 
+# A new commit or tag changes the version, so it rebuilds the editable install.
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.0.0" # a copy without .git
+raw-options = { root = "..", git_describe_command = "git describe --dirty --tags --long --match v[0-9]*" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orbit"]
