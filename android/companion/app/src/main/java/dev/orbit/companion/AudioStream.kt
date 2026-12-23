@@ -128,7 +128,10 @@ class AudioStream(
     fun stopRequested(link: AudioLink, reason: String?) {
         val peer = link.peer ?: return
         val outputMissing = reason == AudioReason.NO_OUTPUT
-        if (ask?.peer?.id == peer.id) dropAsk()
+        if (ask?.peer?.id == peer.id) {
+            platform.log("${peer.name} takes its question back")
+            dropAsk()
+        }
         stream?.takeIf { it.peer.id == peer.id }?.let {
             platform.log("stopped by ${peer.name}" + (reason?.let { r -> " ($r)" } ?: ""))
             if (outputMissing) ended = peer.id to AudioReason.NO_OUTPUT
@@ -157,8 +160,9 @@ class AudioStream(
         publish()
     }
 
+    /** The computer the user is being asked about. */
     @Synchronized
-    fun isAsking() = ask != null
+    fun asking(): String? = ask?.peer?.name
 
     @Synchronized
     fun granted() {

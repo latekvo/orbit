@@ -117,7 +117,7 @@ class AudioStreamTest {
         assertEquals(listOf("asking", "off declined"), a.take())
         stream.requested(a)
         pass(59_999)
-        assertTrue(stream.isAsking())
+        assertEquals("a's name", stream.asking())
         pass(1)
         assertEquals(listOf("asking", "off no_answer"), a.take())
         assertEquals(listOf("ask a's name", "stopAsking", "ask a's name", "stopAsking"), did())
@@ -126,7 +126,7 @@ class AudioStreamTest {
         canAsk = false
         stream.requested(a)
         assertEquals(listOf("off cannot_ask"), a.take())
-        assertFalse(stream.isAsking())
+        assertNull(stream.asking())
     }
 
     @Test
@@ -342,7 +342,7 @@ class AudioStreamTest {
         assertEquals(listOf("stopCapture", "pause and unmute"), did())
         stream.requested(a)
         stream.forget("a")
-        assertFalse(stream.isAsking())
+        assertNull(stream.asking())
 
         stream.requested(a)
         stream.granted()

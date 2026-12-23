@@ -58,8 +58,8 @@ class SessionTimeouts(
     val maxQueuedSends: Int = 1024,
     /** Images that may wait behind control traffic; beyond it the oldest is dropped, not the session. */
     val maxQueuedArt: Int = 64,
-    /** Sound that may wait for the link (spec 5.4); what comes on top is dropped. */
-    val maxQueuedAudioMs: Int = 500,
+    /** Sound that may wait here for the link; what comes on top is dropped. With what the socket holds, spec 5.4's 500 ms. */
+    val maxQueuedAudioMs: Int = 280,
 )
 
 /** Runs one responder-side session (spec 3-5) over [stream]. Call [run] on a dedicated thread. */
