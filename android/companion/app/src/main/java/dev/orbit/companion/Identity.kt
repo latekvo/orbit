@@ -14,7 +14,7 @@ object Identity {
             runCatching {
                 val bytes = file.readBytes()
                 return KeyPair.fromStored(bytes.copyOfRange(0, 32), bytes.copyOfRange(32, 97))
-            }
+            }.onFailure { EventLog.log("stored identity unreadable, so paired computers need to pair again: $it") }
         }
         val kp = KeyPair.generate()
         val tmp = File(file.parentFile, "$FILE.tmp")
