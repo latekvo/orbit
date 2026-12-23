@@ -7,9 +7,10 @@ import math
 import os
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 def now_ms() -> float:
@@ -120,6 +121,107 @@ def devices_summary(devices: list[Mapping[str, Any]]) -> str:
     return "No phone connected"
 
 
+AudioState = Literal["off", "asking", "on"]
+
+
+def device_audio(device: Mapping[str, Any]) -> dict | None:
+    """The device's `audio`, or None while its sound cannot be streamed here (or orbitd predates it)."""
+    audio = _fields(device.get("audio"), texts=("state", "problem", "silentApp"))
+    return audio if audio.get("state") in ("off", "asking", "on") else None
+
+
+@dataclass(frozen=True)
+class AudioPhone:
+    """A phone whose sound can be streamed here."""
+
+    id: str
+    name: str
+    state: AudioState
+
+
+@dataclass(frozen=True)
+class AudioButton:
+    """The panel's sound button. With one phone a click toggles it, with more it opens their menu."""
+
+    state: AudioState | None  # None: disabled, `tip` says why
+    tip: str
+    phones: tuple[AudioPhone, ...] = ()
+
+
+def audio_button(devices: list[Mapping[str, Any]], starting: Collection[str] = ()) -> AudioButton | None:
+    """None hides the button. `starting` are the ids whose audio.start is still unanswered."""
+    connected = [d for d in devices if d.get("paired") and device_state(d) == "connected"]
+    if not connected:
+        return None
+    phones = []
+    for d in connected:
+        if audio := device_audio(d):
+            state = "asking" if audio["state"] == "off" and d.get("id") in starting else audio["state"]
+            phones.append(AudioPhone(d.get("id", ""), d.get("name") or "Phone", state))
+    if not phones:
+        outdated = [d for d in connected if d.get("transport") != "ble"]
+        if outdated:
+            return AudioButton(None, f"Update Orbit on {outdated[0].get('name') or 'Phone'} to play its sound here")
+        return AudioButton(None, "Phone sound needs Wi-Fi")
+    if len(phones) > 1:
+        states = {p.state for p in phones}
+        state = next(s for s in ("asking", "on", "off") if s in states)
+        return AudioButton(state, "Choose which phone's sound to play here", tuple(phones))
+    [phone] = phones
+    tip = {
+        "off": f"Play {phone.name}'s sound here",
+        "asking": "Cancel",
+        "on": f"Stop playing {phone.name}'s sound",
+    }[phone.state]
+    return AudioButton(phone.state, tip, (phone,))
+
+
+def summary(devices: list[Mapping[str, Any]]) -> str:
+    """One line for the panel header and tray tooltip: the phone sound played here, else who is connected."""
+    streams = [(d.get("name") or "Phone", a) for d in devices if (a := device_audio(d))]
+    if asking := [name for name, a in streams if a["state"] == "asking"]:
+        return f"Allow it on {', '.join(asking)}..."
+    playing = [(name, a) for name, a in streams if a["state"] == "on"]
+    if silent := next((a["silentApp"] for _, a in playing if a.get("silentApp")), None):
+        return f"{silent} doesn't let other apps capture its sound"
+    if playing:
+        whose = " and ".join(f"{name}'s" for name, _ in playing)
+        return f"Playing {whose} sound"
+    return devices_summary(devices)
+
+
+class AudioProblems:
+    """Picks the `audio.problem` to tell the user: one that came up while this client was connected,
+    once, for as long as it is still true."""
+
+    def __init__(self) -> None:
+        self._known: dict[str, str | None] | None = None
+        self._news: tuple[str, str] | None = None
+
+    @property
+    def news(self) -> str | None:
+        return self._news[1] if self._news else None
+
+    def told(self) -> None:
+        self._news = None
+
+    def reset(self) -> None:
+        """The next update starts over: what it lists is old."""
+        self._known = self._news = None
+
+    def update(self, devices: list[Mapping[str, Any]]) -> None:
+        known, self._known = self._known, {}
+        for d in devices:
+            did, audio = d.get("id", ""), device_audio(d)
+            before = (known or {}).get(did)
+            # Without `audio` nothing is known, and the next session may still report the same problem.
+            self._known[did] = problem = audio.get("problem") if audio else before
+            if known is not None and problem and problem != before:
+                self._news = (did, problem)
+        if self._news and self._known.get(self._news[0]) != self._news[1]:
+            self._news = None
+
+
 # Error codes the client reports itself, next to orbitd's own (LOCAL_API.md).
 ORBITD_DOWN = "orbitd_down"  # not connected: the request was never sent
 ORBITD_LOST = "orbitd_lost"  # the connection dropped while the request was in flight
@@ -171,6 +273,20 @@ def connect_failure(error: Mapping[str, Any], target: str) -> str:
     if message.startswith("handshake"):
         return f"{target} answered, but the secure connection failed"
     return f"{target} isn't reachable"
+
+
+def audio_failure(error: Mapping[str, Any], phone: str, start: bool) -> str:
+    """A failed audio.start or audio.stop as a sentence."""
+    code = error.get("code")
+    if code in ORBITD_CODES:
+        return str(error.get("message") or "")
+    if code in ("not_connected", "not_found"):
+        return f"{phone} is offline"
+    if code == "not_paired":
+        return f"{phone} isn't paired"
+    if code == "timeout":
+        return f"{phone} didn't respond"
+    return f"Couldn't {'play' if start else 'stop'} {phone}'s sound"
 
 
 def bluetooth_problem(status: Mapping[str, Any], platform: str | None = None) -> tuple[str, str] | None:

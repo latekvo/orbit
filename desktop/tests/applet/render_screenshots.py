@@ -24,8 +24,9 @@ def main() -> None:
     if args.platform:
         os.environ["QT_QPA_PLATFORM"] = args.platform
 
-    from mock_orbitd import PIXEL_7A, PIXEL_8, MockOrbitd
-    from PySide6.QtCore import QEventLoop, QTimer
+    from mock_orbitd import AUDIO_DECLINED, PIXEL_7A, PIXEL_8, WORK_PHONE, MockOrbitd
+    from PySide6.QtCore import QEventLoop, QRect, Qt, QTimer
+    from PySide6.QtGui import QPainter, QPixmap
     from PySide6.QtWidgets import QApplication
 
     from orbit.applet import theme as themes
@@ -49,9 +50,54 @@ def main() -> None:
         widget.grab().save(str(path))
         print(path)
 
-    for scenario in ("demo", "stale", "crowded", "idle", "empty", "down"):
+    def save_with_menu(panel, menu, name: str) -> None:
+        """Offscreen a menu is a window of its own, so it is painted onto the panel where it would open."""
+        at = panel.sound.mapTo(panel, panel.sound.rect().bottomLeft())
+        menu.popup(panel.mapToGlobal(at))
+        wait(200)
+        ratio = panel.devicePixelRatio()
+        pix = QPixmap(panel.rect().united(QRect(at, menu.size())).size() * ratio)
+        pix.setDevicePixelRatio(ratio)
+        pix.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pix)
+        painter.drawPixmap(0, 0, panel.grab())
+        painter.drawPixmap(at, menu.grab())
+        painter.end()
+        menu.hide()
+        path = args.out / f"{name}.png"
+        pix.save(str(path))
+        print(path)
+
+    def save_sound_states(panel, mock, mode: str) -> None:
+        save(panel, f"sound-off-{mode}")
+        mock.set_audio(PIXEL_8, "asking")
+        wait(300)
+        save(panel, f"sound-asking-{mode}")
+        mock.set_audio(PIXEL_8, "on")
+        wait(200)
+        save(panel, f"sound-on-{mode}")
+        mock.set_audio(PIXEL_8, "on", silent_app="Spotify")
+        wait(200)
+        save(panel, f"sound-silent-app-{mode}")
+        mock.set_audio(PIXEL_8, "off", problem=AUDIO_DECLINED)
+        wait(200)
+        save(panel, f"sound-problem-{mode}")
+        mock.set_audio(PIXEL_8, "on")
+        panel.client.request("devices.connect", {"id": WORK_PHONE})
+        wait(200)
+        save_with_menu(panel, panel.sound.phones_menu, f"sound-two-phones-{mode}")
+        panel.client.request("devices.disconnect", {"id": WORK_PHONE})
+        panel.client.request("devices.disconnect", {"id": PIXEL_8})
+        wait(200)
+        save(panel, f"sound-bluetooth-only-{mode}")
+        panel.client.request("devices.connect", {"id": PIXEL_8})
+        wait(200)
+
+    for scenario in ("demo", "sound", "stale", "crowded", "idle", "empty", "down"):
         sock = str(Path(tempfile.mkdtemp(prefix="orb", dir="/tmp")) / "s.sock")
-        mock = MockOrbitd(sock, scenario={"down": "empty", "stale": "demo"}.get(scenario, scenario), evolve=False)
+        mock = MockOrbitd(
+            sock, scenario={"down": "empty", "stale": "demo", "sound": "demo"}.get(scenario, scenario), evolve=False
+        )
         mock.reconnect_hold_s = 0.2
         if scenario != "down":
             mock.start()
@@ -64,6 +110,11 @@ def main() -> None:
             panel = Panel(client, t, popup=False)
             panel.show()
             wait(1200)
+            if scenario == "sound":
+                save_sound_states(panel, mock, mode)
+                panel.close()
+                client.stop()
+                continue
             if scenario == "stale":
                 mock.drop_device(PIXEL_8)
                 wait(400)

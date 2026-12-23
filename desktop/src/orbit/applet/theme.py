@@ -112,6 +112,7 @@ QLabel[role="error"] {{ color: {t.danger}; font-size: 12px; }}
 QLabel[role="notice"] {{ color: {t.muted}; font-size: 12px; }}
 QLabel[role="chrono"] {{ font-size: 22px; font-weight: 600; }}
 QLabel[role="time"] {{ color: {t.muted}; font-size: 11px; }}
+#panelStatus[role="error"] {{ font-size: 11px; }}
 QLabel[role="sas"] {{ font-size: 44px; font-weight: 700; letter-spacing: 4px; }}
 #card, #deviceRow {{ background: {t.card}; border: 1px solid {t.border}; border-radius: 12px; }}
 QScrollArea, #scrollBody {{ background: transparent; border: none; }}

@@ -26,15 +26,17 @@ from .cards import ActivityCard, ArtView, ElidedLabel
 from .client import DaemonClient
 from .model import (
     ORBITD_CODES,
+    AudioProblems,
     activity_key,
     bluetooth_problem,
     connect_failure,
     device_state,
     device_status_text,
-    devices_summary,
     now_ms,
     parse_host_port,
+    summary,
 )
+from .sound import SoundButton
 from .theme import Theme
 
 log = logging.getLogger("orbit.applet.panel")
@@ -609,6 +611,9 @@ class Panel(QWidget):
         self.status.setProperty("role", "time")
         titles.addWidget(self.title)
         titles.addWidget(self.status)
+        self.sound = SoundButton(client, theme)
+        self.sound.requested.connect(self._clear_message)
+        self.sound.failed.connect(self._on_sound_failed)
         self.devices_button = QToolButton()
         self.devices_button.setObjectName("devicesButton")
         self.devices_button.setIcon(icons.icon("phone", theme.text))
@@ -620,6 +625,7 @@ class Panel(QWidget):
         header.addWidget(self.logo)
         header.addSpacing(4)
         header.addLayout(titles, 1)
+        header.addWidget(self.sound)
         header.addWidget(self.devices_button)
         lay.addLayout(header)
 
@@ -636,6 +642,15 @@ class Panel(QWidget):
         self._ticker = QTimer(self)
         self._ticker.setInterval(TICK_MS)
         self._ticker.timeout.connect(lambda: self.activities_page.tick(now_ms()))
+
+        self._failure: str | None = None
+        self._problems = AudioProblems()
+        self._message_timer = QTimer(self, singleShot=True)
+        self._message_timer.timeout.connect(self._clear_message)
+        if client.devices:
+            self._problems.update(client.devices)
+        client.devicesChanged.connect(self._on_devices)
+        client.connectedChanged.connect(self._on_connection)
 
         for sig in (
             client.connectedChanged,
@@ -671,16 +686,50 @@ class Panel(QWidget):
         if focus_address:
             self.devices_page.address.setFocus()
 
+    def _on_sound_failed(self, text: str) -> None:
+        self._message_timer.stop()
+        self._failure = text
+        self._update_header()
+
+    def _on_connection(self, connected: bool) -> None:
+        self._problems.reset()
+
+    def _on_devices(self, devices: list) -> None:
+        before = self._problems.news
+        self._problems.update(devices)
+        if self._problems.news != before:
+            self._message_timer.stop()
+
+    def _clear_message(self) -> None:
+        self._message_timer.stop()
+        self._failure = None
+        self._problems.told()
+        self._update_header()
+
     def _update_header(self, *_: Any) -> None:
         c = self.client
-        if not c.connected:
+        activities = self.pages.currentWidget() is self.activities_page
+        self.sound.refresh()
+        self.sound.setVisible(activities and self.sound.view is not None)
+        message = (self._problems.news or self._failure) if activities else None
+        if message:
+            text = message
+            # The time counts from when it can be read: a problem often comes up while the panel is closed.
+            if self.isVisible() and not self._message_timer.isActive():
+                self._message_timer.start(MESSAGE_VISIBLE_MS)
+        elif not c.connected:
             text = "orbitd not running - reconnecting"
         elif not c.responsive:
             text = "orbitd isn't responding"
-        elif self.pages.currentWidget() is self.devices_page:
+        elif not activities:
             text = f"Connected to orbitd on {c.status.get('name')}" if c.status.get("name") else "Connected to orbitd"
         else:
-            text = devices_summary(c.devices)
+            text = summary(c.devices)
+        role = "error" if message else "time"
+        if self.status.property("role") != role:
+            self.status.setProperty("role", role)
+            self.status.style().unpolish(self.status)
+            self.status.style().polish(self.status)
         self.status.setFullText(text)
 
     def _fit_height(self, *_: Any) -> None:
@@ -706,6 +755,7 @@ class Panel(QWidget):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
+        self._update_header()
         self.activities_page.tick(now_ms())
         self._ticker.start()
 
