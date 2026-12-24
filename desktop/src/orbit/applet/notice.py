@@ -18,17 +18,23 @@ log = logging.getLogger("orbit.applet.notice")
 POLL_MS = 1000  # while an update runs; else the client's heartbeat is enough
 
 
-class UpdateNotice(QFrame):
+class UpdateNotice(QWidget):
+    """Hidden without an update, margins and all."""
+
     resized = Signal()  # shown, hidden, or one line more or less
 
     def __init__(self, client: DaemonClient, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setObjectName("updateNotice")
         self.client = client
         self.view: UpdateView | None = None
         self._asked = False  # a click that orbitd has not answered
         self._error: str | None = None
-        lay = QHBoxLayout(self)
+        margins = QVBoxLayout(self)
+        margins.setContentsMargins(10, 0, 10, 4)
+        frame = QFrame()
+        frame.setObjectName("updateNotice")
+        margins.addWidget(frame)
+        lay = QHBoxLayout(frame)
         lay.setContentsMargins(10, 6, 10, 6)
         lay.setSpacing(8)
         texts = QVBoxLayout()

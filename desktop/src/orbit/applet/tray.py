@@ -189,9 +189,8 @@ class TrayController(QObject):
         act.setEnabled(bool(login.state) and login.state != "unsupported" and not login.busy)
 
     def _on_login_clicked(self) -> None:
-        # Qt has already flipped the check mark; it shows the state again until that really changes.
+        # Qt has already flipped the check mark; `changed` puts it back until the state really changes.
         self.login.set(not self.login.on)
-        self._update_login_action()
 
     def _on_login_failed(self, error: str) -> None:
         if self.tray.isVisible() and QSystemTrayIcon.supportsMessages():

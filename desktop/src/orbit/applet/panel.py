@@ -640,10 +640,7 @@ class Panel(QWidget):
         header.addWidget(self.devices_button)
         lay.addLayout(header)
         self.update_notice = UpdateNotice(client)
-        self._notice_box = QHBoxLayout()
-        self._notice_box.setContentsMargins(10, 0, 10, 4)
-        self._notice_box.addWidget(self.update_notice)
-        lay.addLayout(self._notice_box)
+        lay.addWidget(self.update_notice)
 
         self.pages = QStackedWidget()
         self.activities_page = ActivitiesPage(client, theme)
@@ -752,7 +749,7 @@ class Panel(QWidget):
         self.status.setFullText(text)
 
     def _fit_height(self, *_: Any) -> None:
-        notice = 0 if self.update_notice.isHidden() else self._notice_box.sizeHint().height() + 4
+        notice = 0 if self.update_notice.isHidden() else self.update_notice.sizeHint().height() + 4
         if self.pages.currentWidget() is self.activities_page and self.activities_page.cards:
             body = self.activities_page.body
             body.adjustSize()

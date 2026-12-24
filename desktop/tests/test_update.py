@@ -273,11 +273,14 @@ async def test_offline_is_quiet_and_tried_again_within_the_hour(installed, serve
     monkeypatch.setenv("ORBIT_UPDATE_URL", "http://127.0.0.1:9/none")
     now = [time.time()]
     monkeypatch.setattr(updates.time, "time", lambda: now[0])
+    latest, tries = release.latest, []
+    monkeypatch.setattr(release, "latest", lambda: tries.append(now[0]) or latest())
     u = installed()
     with caplog.at_level("INFO"):
         task = asyncio.create_task(u.run())
         await asyncio.sleep(0.3)
         assert u.json() is None and not caplog.records
+        assert len(tries) == 1
         monkeypatch.setenv("ORBIT_UPDATE_URL", server.url)
         now[0] += 3601
         await asyncio.sleep(0.3)

@@ -8,7 +8,7 @@ import time
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPushButton
+from PySide6.QtWidgets import QLabel, QPushButton, QSystemTrayIcon
 
 from orbit.applet.login import LoginStart
 from orbit.applet.model import login_status, update_view
@@ -43,11 +43,9 @@ def click(qtbot, button):
 
 def test_update_from_the_notice(qtbot, client, mock, panel):
     assert panel.update_notice.isHidden()
-    height = panel.height()
     offer(client, mock)
     qtbot.waitUntil(panel.update_notice.isVisible)
     assert notice_texts(panel) == ["Orbit 0.3.0 is available", "Not now", "Update"]
-    assert panel.height() >= height
 
     click(qtbot, panel.update_notice.install)
     qtbot.waitUntil(lambda: notice_texts(panel) == ["Updating to Orbit 0.3.0", "Downloading..."])
@@ -56,6 +54,17 @@ def test_update_from_the_notice(qtbot, client, mock, panel):
     mock.stop()
     qtbot.waitUntil(lambda: not client.connected)
     assert "Restarting..." in notice_texts(panel)
+
+
+def test_the_notice_takes_room_only_while_it_is_shown(qtbot, client, mock, panel):
+    panel.show_devices()
+    lay = panel.pages.parentWidget().layout()
+    below_header = lay.itemAt(0).geometry().bottom() + 1 + lay.spacing()
+    page = panel.pages.size()
+    assert panel.pages.y() == below_header
+    offer(client, mock)
+    qtbot.waitUntil(lambda: panel.pages.y() > below_header)
+    assert panel.pages.size() == page  # the panel grew by as much
 
 
 def test_not_now_hides_the_notice(qtbot, client, mock, panel):
@@ -141,6 +150,17 @@ def test_turning_it_on_shows_the_steps_and_then_on(qtbot, make_tray):
     click(qtbot, row.button)
     qtbot.waitUntil(lambda: login.state == "off")
     assert asked == [True, False]
+
+
+def test_a_failure_is_told_when_the_panel_is_closed(make_tray, monkeypatch):
+    login = LoginStart(read_state=lambda: "off")
+    tray = make_tray(login)
+    told = []
+    monkeypatch.setattr(QSystemTrayIcon, "supportsMessages", lambda: True)
+    monkeypatch.setattr(tray.tray, "isVisible", lambda: True)
+    monkeypatch.setattr(tray.tray, "showMessage", lambda *a: told.append(a[1]))
+    login.failed.emit("uv is missing")
+    assert told == ["Start at login: uv is missing"]
 
 
 @pytest.mark.parametrize(

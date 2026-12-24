@@ -98,9 +98,8 @@ class Updates:
         await asyncio.sleep(random.uniform(*FIRST_CHECK))
         due = self._checked + CHECK_AT_MOST_EVERY
         while True:
-            if abs(time.time() - self._checked) > CHECK_EVERY * 2:  # never checked, or the clock was wrong
-                due = 0.0
-            if time.time() >= due:
+            wait = due - time.time()
+            if wait <= 0 or wait > CHECK_EVERY * 2:  # the clock was set back
                 try:
                     await self._look()
                     due = time.time() + CHECK_EVERY * random.uniform(0.9, 1.1)
