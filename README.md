@@ -107,6 +107,8 @@ that off in the app.
 - Phone and laptop have to be on the same network: Bluetooth LE is too slow for sound.
 - Some apps forbid capturing their sound, among them Spotify and Chrome, and calls cannot be
   captured at all. When only silence comes from an app that is playing, the applet names it.
+- To Android this is screen sharing: on Android 15+ it hides the text of other apps' notifications
+  on the phone until the sound stops.
 - The sound is about 0.15 s late, more on bad Wi-Fi.
 - Linux needs PulseAudio, PipeWire (with its PulseAudio or ALSA plugin) or ALSA.
 

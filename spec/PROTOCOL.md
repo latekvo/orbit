@@ -320,7 +320,7 @@ R can stream the sound the phone plays to I, which plays it through the computer
   sound on.
 - A session starts `off`, and R sends `audio_state` on every change. R SHOULD keep a stream whose
   session dropped for 30 s: if I is back by then, R sends `on` after the `snapshot` and goes on
-  without asking again.
+  without asking again. I's question outlives its session too: R sends `asking` again.
 - `off` carries a `reason` unless one of the users stopped the stream:
 
 | `reason` | |
@@ -328,15 +328,15 @@ R can stream the sound the phone plays to I, which plays it through the computer
 | `declined` | the phone's user refused |
 | `no_answer` | the phone's user did not answer within 60 s |
 | `cannot_ask` | R has no way to show the question (on Android: Orbit is in the background and its notifications are off) |
-| `moved` | the phone streams to another computer now |
+| `moved` | the phone streams to another computer now, or is being asked to by a newer request |
 | `failed` | the capture failed; also what I makes of a `reason` it does not know |
 
 - `audio.data` is PCM: signed 16-bit little-endian, stereo interleaved, 48 kHz; R SHOULD send 20 ms
   per message and MUST NOT send more than 100 ms. Empty `data` means that silence follows: R sends
   nothing more until there is sound, and I does not take the gap for a slow link.
 - Sound is worth nothing late. R sends `audio` ahead of art and keeps at most 500 ms of it waiting
-  for the link, dropping the rest; I SHOULD skip ahead when a burst leaves it with more than it
-  needs to play smoothly.
+  for the link, socket buffer included, dropping the rest; I SHOULD skip ahead when a burst leaves it
+  with more than it needs to play smoothly.
 - `on` carries `silentApp`, an app's name, while that app plays but R captures only silence: an
   Android app can forbid the capture of its sound. I tells its user.
 - R MAY mute its own speaker while it streams.
