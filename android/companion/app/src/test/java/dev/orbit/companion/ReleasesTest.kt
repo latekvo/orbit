@@ -35,7 +35,7 @@ class ReleasesTest {
     fun parsePicksTheApkAsset() {
         val r = Releases.parse(release())!!
         assertEquals(Version(0, 2, 0), r.version)
-        assertEquals("https://example.test/orbit-companion-0.2.0.apk", r.apkUrl)
+        assertEquals(Apk("https://example.test/orbit-companion-0.2.0.apk", 18940022, SHA256), r.apk)
         assertEquals("https://github.com/latekvo/orbit/releases/tag/v0.2.0", r.pageUrl)
     }
 
@@ -45,12 +45,29 @@ class ReleasesTest {
                         {"name": "apk-notes.txt", "browser_download_url": "https://example.test/apk-notes.txt"}]"""
         for (assets in listOf(other, "[]")) {
             val r = Releases.parse(release(assets = assets))!!
-            assertNull(r.apkUrl)
+            assertNull(r.apk)
             assertNull(Releases.offer("0.1.0", r, null))
         }
         val noAssets = Releases.parse("""{"tag_name": "v0.2.0", "html_url": "https://x.test"}""")!!
-        assertNull(noAssets.apkUrl)
+        assertNull(noAssets.apk)
         assertNull(Releases.offer("0.1.0", noAssets, null))
+    }
+
+    private fun apkWith(fields: String) =
+        Releases.parse(release(assets = """[{"name": "a.apk", "browser_download_url": "https://example.test/a.apk"$fields}]"""))!!.apk
+
+    @Test
+    fun digestIsTheSha256GitHubGives() {
+        assertEquals(SHA256, apkWith(""", "size": 1, "digest": "sha256:${SHA256.uppercase()}"""")!!.sha256)
+        for (digest in listOf("null", "\"\"", "\"$SHA256\"", "\"sha512:$SHA256\"", "\"sha256:${SHA256.drop(1)}\"", "\"sha256:${SHA256}0\"", "7")) {
+            assertEquals(digest, Apk("https://example.test/a.apk", 1, null), apkWith(""", "size": 1, "digest": $digest"""))
+        }
+        assertEquals(Apk("https://example.test/a.apk", 1, null), apkWith(""", "size": 1"""))
+    }
+
+    @Test
+    fun anApkOfUnknownSizeIsNotOffered() {
+        for (size in listOf("", ", \"size\": 0", ", \"size\": -1", ", \"size\": \"big\"")) assertNull(size, apkWith(size))
     }
 
     @Test
@@ -93,10 +110,12 @@ class ReleasesTest {
     }
 
     private companion object {
+        const val SHA256 = "d08386c54552354a2581f7b74ef1dd60a51f59cafb4cd3770a9198681928557f"
         const val APK_ASSETS = """[
             {"name": "orbit-0.2.0.tar.gz", "browser_download_url": "https://example.test/orbit-0.2.0.tar.gz"},
-            {"name": "orbit-companion-0.2.0.apk", "browser_download_url": "https://example.test/orbit-companion-0.2.0.apk"},
-            {"name": "orbit-companion-0.2.0-alt.apk", "browser_download_url": "https://example.test/alt.apk"}
+            {"name": "orbit-companion-0.2.0.apk", "browser_download_url": "https://example.test/orbit-companion-0.2.0.apk",
+             "size": 18940022, "digest": "sha256:$SHA256"},
+            {"name": "orbit-companion-0.2.0-alt.apk", "browser_download_url": "https://example.test/alt.apk", "size": 1}
         ]"""
     }
 }

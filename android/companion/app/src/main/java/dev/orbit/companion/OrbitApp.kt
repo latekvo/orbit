@@ -22,6 +22,7 @@ class BootReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED -> "app updated"
             else -> return
         }
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) Updater.get(context).onReplaced()
         try {
             OrbitService.start(context, source = source)
         } catch (e: IllegalStateException) {
