@@ -2,8 +2,8 @@
 
 Orbit mirrors a phone's *live activities* (ongoing, interactive notifications: media
 playback, timers, downloads, navigation, calls, ...) to nearby computers, and lets the
-computer trigger the activity's actions. There is no server: devices talk directly over
-the local network or Bluetooth LE.
+computer trigger the activity's actions and play the phone's sound. There is no server:
+devices talk directly over the local network or Bluetooth LE.
 
 Roles:
 
@@ -147,7 +147,8 @@ peer's static key pinned. A session is **paired** iff both sides send `paired:tr
 I's `ready` MAY carry `"art": [<key>, ...]`, the art keys it still holds from earlier sessions;
 R SHOULD then not resend those (they count as sent in this session, see `art` in 5), so a
 reconnect's snapshot is not held up behind art the laptop already has. I's `ready` MAY carry
-`"artParts": true`: I reassembles images sent in parts (5.3).
+`"artParts": true`: I reassembles images sent in parts (5.3). Either `ready` MAY carry
+`"audio": true` (5.4).
 An initiator that connects to a specific known device MUST check that the responder's `id`
 is the expected one; a different `id` is a different, unpaired device.
 
@@ -197,6 +198,10 @@ its own clock. Media positions are valid at the message's `now`.
 | `art` | R->I | `key`, `mime` (`image/png`/`image/jpeg`), `data` (b64), `part`/`parts` when the image is sent in parts (5.3). Sent at most once per `key` per session, possibly after the activities that reference it (5.3). `key` = first 16 hex chars of SHA-256(image). Images are at most 256x256. |
 | `action` | I->R | `req` (int, unique per session), `activity` (id), `action` (action id), `value` (optional; see below), `expiresAt` (optional int, R's epoch ms; 5.2) |
 | `action_result` | R->I | `req`, `ok` (bool), `error` (optional string) |
+| `audio_start` | I->R | - (5.4) |
+| `audio_stop` | I->R | `reason` (optional; 5.4) |
+| `audio_state` | R->I | `state` (`off`, `asking` or `on`), `reason` (optional, with `off`), `silentApp` (optional, with `on`); 5.4 |
+| `audio` | R->I | `data` (b64; 5.4) |
 | `ping` / `pong` | both | `req` (int). Send `ping` after 10 s without sending anything; close after 30 s without receiving anything (any byte counts, so a large frame still arriving keeps the session alive), without handling anything read after that deadline (such as an `action` read when a frozen process resumes: the peer has given up on it). I also closes when one of its pings goes unanswered for 10 s, or an `action` for 5 s, each plus 4 round-trip times (an answer is the `pong`, the `action_result`, or data still arriving at that moment), so a silently dead link is noticed before the user's click could be delivered late. A peer still on the older 20 s / 60 s stays connected: the other side's pings draw its pongs. |
 | `bye` | both | `reason` (optional). Sender closes after sending. |
 | `error` | both | `code`, `message` |
@@ -300,3 +305,38 @@ when the session ends; it MAY bound the reassembled size (orbitd: 1 MiB).
 Over BLE, responders SHOULD send smaller variants (Android: at most 128x128 for `artKey`, 64x64 for
 `iconKey`, a few KB each). Keys are content hashes, so a variant has its own key and never
 collides with the full-size image a LAN session sends.
+
+### 5.4 Phone audio
+
+R can stream the sound the phone plays to I, which plays it through the computer's output.
+
+- R's `ready` carries `"audio": true` when R can capture its sound, I's when I can play it. Neither
+  does over BLE: the stream takes about 2 Mbit/s. The messages below are valid only when both did.
+- `audio_start` asks R to stream. R answers `audio_state` `asking` while its user has to allow it
+  (Android asks for every stream), then `on` or `off`; or at once with the state it is in already.
+  R may also go `on` unasked, when its user starts the stream on the phone.
+- `audio_stop` ends the stream, or the question. R answers every one with `off`, so I can tell what R
+  sent before it had the `audio_stop`. I adds `"reason": "no_output"` when it has nothing to play the
+  sound on.
+- A session starts `off`, and R sends `audio_state` on every change. R SHOULD keep a stream whose
+  session dropped for 30 s: if I is back by then, R sends `on` after the `snapshot` and goes on
+  without asking again. I's question outlives its session too: R sends `asking` again.
+- `off` carries a `reason` unless one of the users stopped the stream:
+
+| `reason` | |
+|---|---|
+| `declined` | the phone's user refused |
+| `no_answer` | the phone's user did not answer within 60 s |
+| `cannot_ask` | R has no way to show the question (on Android: Orbit is in the background and its notifications are off) |
+| `moved` | the phone streams to another computer now, or is being asked to by a newer request |
+| `failed` | the capture failed; also what I makes of a `reason` it does not know |
+
+- `audio.data` is PCM: signed 16-bit little-endian, stereo interleaved, 48 kHz; R SHOULD send 20 ms
+  per message and MUST NOT send more than 100 ms. Empty `data` means that silence follows: R sends
+  nothing more until there is sound, and I does not take the gap for a slow link.
+- Sound is worth nothing late. R sends `audio` ahead of art and keeps at most 500 ms of it waiting
+  for the link, socket buffer included, dropping the rest; I SHOULD skip ahead when a burst leaves it
+  with more than it needs to play smoothly.
+- `on` carries `silentApp`, an app's name, while that app plays but R captures only silence: an
+  Android app can forbid the capture of its sound. I tells its user.
+- R MAY mute its own speaker while it streams.

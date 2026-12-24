@@ -37,6 +37,8 @@ Newline-delimited JSON, one object per line, UTF-8.
 | `activities.list` | - | `[DeviceActivity]` |
 | `activities.action` | `{"device", "activity", "action", "value"?}` | `{"ok": bool, "error"?: string}`; answers within 12 s (below) |
 | `art.get` | `{"device", "key"}` | `{"mime", "data"}` (b64) |
+| `audio.start` | `{"id"}` | `true` once the phone was asked to stream its sound to this computer: the device's `audio` is `asking` by then, and shows what comes of it. `failed` when `audio` is null |
+| `audio.stop` | `{"id"}` | `true`, also when nothing was streaming |
 
 Error codes: `bad_request`, `not_found`, `not_connected`, `not_paired`, `timeout`,
 `failed`.
@@ -88,6 +90,11 @@ phone announces new addresses, and when the computer wakes, with the activities 
  "address": "192.168.1.20:47820" | null,
  "discovered": ["lan", "ble"],            // currently seen by discovery
  "provisional": false,
+ "audio": {"state": "off" | "asking" | "on",  // null while the phone's sound cannot be streamed here
+           "problem": null,                 // why the last stream ended or failed, for the user;
+                                            // null if a user stopped it, and from the next start on
+           "silentApp": null},              // an app playing on the phone that forbids capturing its
+                                            // sound, so nothing of it is heard here
  "problem": null}                         // or why it cannot be used as it is, for the user, e.g.
                                           // its address now answers as another device (a reset or
                                           // reinstalled phone; pairing it again under the same name
@@ -97,6 +104,10 @@ phone announces new addresses, and when the computer wakes, with the activities 
 // state: "reconnecting" for up to 15 s after a paired device's session dropped while orbitd
 // keeps trying to get it back ("connected" is false); its last activities stay listed with
 // "stale": true meanwhile. "offline" otherwise when not connected.
+
+// audio: null unless the device is connected over the LAN and its Orbit app can stream sound.
+// "asking": the phone waits for its user to allow the stream. orbitd plays the sound itself, on the
+// computer's default output. The phone can also start a stream.
 
 // Provisional devices: an unpaired phone seen only via BLE advertises just the first 8 bytes
 // of its deviceId (PROTOCOL.md 1.2). It is listed with

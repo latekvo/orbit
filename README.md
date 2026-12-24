@@ -1,7 +1,7 @@
 # Orbit
 
 See your phone's live activities - now playing, timers, downloads, navigation, calls - on your
-laptop, and control them from there. No server, no account, no Internet: devices talk directly
+laptop, control them from there, and play the phone's sound on it. No server, no account, no Internet: devices talk directly
 over the local network (mDNS + TCP) or Bluetooth LE.
 
 ```
@@ -97,6 +97,21 @@ build debug with `-PupdateApiUrl=http://10.0.2.2:<port>/...` (debug builds allow
 Paired devices reconnect automatically: over Wi-Fi when both are on the same network,
 otherwise over Bluetooth LE.
 
+### Playing the phone's sound
+
+Click the speaker at the top of the applet, run `uv run orbit audio start`, or tap **Play sound
+here** next to the computer in the phone app. Android asks for permission every time, with its
+screen recording prompt; Orbit takes only the sound. Meanwhile the phone is muted, unless you turn
+that off in the app.
+
+- Phone and laptop have to be on the same network: Bluetooth LE is too slow for sound.
+- Some apps forbid capturing their sound, among them Spotify and Chrome, and calls cannot be
+  captured at all. When only silence comes from an app that is playing, the applet names it.
+- To Android this is screen sharing: on Android 15+ it hides the text of other apps' notifications
+  on the phone until the sound stops.
+- The sound is about 0.15 s late, more on bad Wi-Fi.
+- Linux needs PulseAudio, PipeWire (with its PulseAudio or ALSA plugin) or ALSA.
+
 ### Everyday use
 
 | Command | What |
@@ -104,6 +119,7 @@ otherwise over Bluetooth LE.
 | `orbit status` | daemon and per-device state |
 | `orbit activities` | what the phone is showing right now |
 | `orbit action <device> <activity> <action-id> [value]` | press a button (e.g. `media.next`) |
+| `orbit audio start\|stop [device]` | play the phone's sound on this computer |
 | `orbit watch` | stream events as JSON lines |
 | `orbit forget <device>` | unpair |
 

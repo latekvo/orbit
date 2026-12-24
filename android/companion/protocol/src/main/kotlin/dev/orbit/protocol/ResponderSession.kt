@@ -18,6 +18,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /** Everything the responder session needs from the device it runs on. */
@@ -34,6 +35,15 @@ interface SessionHost {
      * [value] is the optional `value` field of the `action` message.
      */
     fun performAction(activity: JsonObject, actionId: String, value: JsonElement?, done: (ok: Boolean, error: String?) -> Unit)
+
+    /** [session] is paired and both sides offer audio (spec 5.4); what is sent from here on follows its snapshot. */
+    fun audioReady(session: ResponderSession) {}
+
+    /** The peer asks for the phone's sound. Every request is answered with the state it leads to. */
+    fun audioStart(session: ResponderSession) {}
+
+    /** The peer ends the sound, or the question about it. Always answered with `off` and no reason. */
+    fun audioStop(session: ResponderSession, reason: String?) {}
 }
 
 class SessionTimeouts(
@@ -48,6 +58,8 @@ class SessionTimeouts(
     val maxQueuedSends: Int = 1024,
     /** Images that may wait behind control traffic; beyond it the oldest is dropped, not the session. */
     val maxQueuedArt: Int = 64,
+    /** Sound that may wait here for the link; what comes on top is dropped. With what the socket holds, spec 5.4's 500 ms. */
+    val maxQueuedAudioMs: Int = 280,
 )
 
 /** Runs one responder-side session (spec 3-5) over [stream]. Call [run] on a dedicated thread. */
@@ -71,7 +83,9 @@ class ResponderSession(
     private val handshake: (FrameStream) -> SecureChannel = { Handshake.respond(it, identity, name, platform) },
     /** Chooses per-transport art variants; null sends art as stored. */
     private val artSizer: ArtSizer? = null,
-) {
+    /** Whether this session can carry the phone's sound (spec 5.4). */
+    private val offerAudio: Boolean = false,
+) : AudioLink {
     enum class State { HANDSHAKE, UNPAIRED, PAIRING, PAIRED, CLOSED }
 
     val id: Long = nextId.incrementAndGet()
@@ -94,9 +108,16 @@ class ResponderSession(
     private var peerTakesArtParts = false
     private var artPing: Long? = null
 
+    private val audioLock = Any()
+    private var audioOn = false
+    private val queuedAudio = AtomicInteger()
+
     @Volatile var state: State = State.HANDSHAKE
         private set
-    @Volatile var peer: Peer? = null
+    @Volatile override var peer: Peer? = null
+        private set
+    /** Both sides offer audio (spec 5.4). */
+    @Volatile var audio = false
         private set
     @Volatile var sas: String? = null
         private set
@@ -156,7 +177,12 @@ class ResponderSession(
                 state = State.UNPAIRED
             }
             host.sessionChanged(this)
-            enqueue { send(buildJsonObject { put("t", "ready"); put("paired", localPinned); put("now", clock()) }) }
+            enqueue {
+                send(buildJsonObject {
+                    put("t", "ready"); put("paired", localPinned); put("now", clock())
+                    if (offerAudio) put("audio", true)
+                })
+            }
             while (state != State.CLOSED) {
                 handle(ch.recv())
             }
@@ -192,6 +218,8 @@ class ResponderSession(
                 close("unpaired by peer")
             }
             "action" -> onAction(msg)
+            "audio_start" -> if (audio) host.audioStart(this)
+            "audio_stop" -> if (audio) host.audioStop(this, msg.str("reason"))
             else -> {} // Unknown types are ignored for forward compatibility.
         }
     }
@@ -202,6 +230,7 @@ class ResponderSession(
         synchronized(lock) {
             if (remoteReady != null || state != State.UNPAIRED) return
             remoteReady = remotePaired
+            audio = offerAudio && msg.bool("audio") == true
             paired = remotePaired && localPinned
         }
         // Art the peer still holds counts as sent (spec 3.4). Queued ahead of the snapshot.
@@ -284,6 +313,7 @@ class ResponderSession(
         }
         // markClosed sets CLOSED before unsubscribing: a close that raced the subscribe is caught here.
         if (state == State.CLOSED) hub.unsubscribe(hubListener)
+        if (audio) host.audioReady(this)
     }
 
     private fun onAction(msg: JsonObject) {
@@ -314,6 +344,31 @@ class ResponderSession(
             host.performAction(activity, actionId, msg["value"]) { ok, error -> result(ok, error) }
         } catch (e: RuntimeException) {
             result(false, e.message ?: e.toString())
+        }
+    }
+
+    override fun sendAudioState(state: AudioState, reason: String?, silentApp: String?) {
+        synchronized(audioLock) {
+            audioOn = state == AudioState.ON
+            enqueue {
+                send(buildJsonObject {
+                    put("t", "audio_state")
+                    put("state", state.name.lowercase())
+                    if (reason != null) put("reason", reason)
+                    if (silentApp != null) put("silentApp", silentApp)
+                })
+            }
+        }
+    }
+
+    override fun sendAudio(pcm: ByteArray) {
+        synchronized(audioLock) {
+            if (!audioOn || queuedAudio.get() + pcm.size > timeouts.maxQueuedAudioMs * Pcm.BYTES_PER_MS) return
+            queuedAudio.addAndGet(pcm.size)
+            enqueue {
+                send(buildJsonObject { put("t", "audio"); put("data", b64e(pcm)) })
+                queuedAudio.addAndGet(-pcm.size)
+            }
         }
     }
 

@@ -198,6 +198,25 @@ scenario_real() {
         eventually "position follows a seek" pos_between 5 8
         eventually "fakephone executed media.seek" grep -q "action media.seek -> media seek to 0:05" "$W/fakephone.log"
     fi
+    say "the phone's sound"
+    pulseaudio -n --daemonize --exit-idle-time=-1 -L module-native-protocol-unix -L "module-null-sink sink_name=out"
+    hears() { { timeout 1 parec -d out.monitor --format=s16le --rate=48000 --channels=2 --latency-msec=20 || true; } | python3 "$HERE/pitch.py" "$1"; }
+    sinks_free() { [ -z "$(pactl list short sink-inputs)" ]; }
+    run playerctl -p "$P" play
+    run orbit audio start || fail "orbit audio start"
+    eventually "the sound output plays the phone's 440 Hz" hears 440
+    run hears 440
+    run playerctl -p "$P" pause
+    eventually "pausing the music silences it" hears 0
+    run playerctl -p "$P" play
+    eventually "and playing brings it back" hears 440
+    run orbit audio stop
+    eventually "stopping releases the output" sinks_free
+    run grep -i "sound" "$W/orbitd.log"
+    pulseaudio --kill
+    out=$(orbit audio start 2>&1)
+    printf '%s\n' "$out"
+    check "without a sound server the start says so" grep -q "no sound output" <<<"$out"
     run grep "action" "$W/fakephone.log"
     run orbit activities
     say "phone goes away"

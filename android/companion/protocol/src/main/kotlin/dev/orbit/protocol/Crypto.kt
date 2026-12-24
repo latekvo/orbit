@@ -49,6 +49,8 @@ fun deviceId(staticPublic: ByteArray): String = sha256(staticPublic).copyOf(16).
 
 /** NIST P-256 curve arithmetic needed beyond what JCA exposes (point validation, scalar -> public). */
 internal object P256 {
+    /** `BigInteger.TWO` is missing before Android 13. */
+    private val TWO: BigInteger = BigInteger.valueOf(2)
     val p = BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
     val a: BigInteger = p - BigInteger.valueOf(3)
     val b = BigInteger("5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b", 16)
@@ -64,7 +66,7 @@ internal object P256 {
 
     fun isOnCurve(x: BigInteger, y: BigInteger): Boolean {
         if (x.signum() < 0 || x >= p || y.signum() < 0 || y >= p) return false
-        return y.modPow(BigInteger.TWO, p) == (x.pow(3) + a * x + b).mod(p)
+        return y.modPow(TWO, p) == (x.pow(3) + a * x + b).mod(p)
     }
 
     /** Affine double-and-add; only used to derive public keys from injected test scalars. */
@@ -84,7 +86,7 @@ internal object P256 {
 
     private fun add(x1: BigInteger, y1: BigInteger, x2: BigInteger, y2: BigInteger): Pair<BigInteger, BigInteger> {
         val l = if (x1 == x2 && y1 == y2) {
-            (BigInteger.valueOf(3) * x1 * x1 + a) * (BigInteger.TWO * y1).modInverse(p)
+            (BigInteger.valueOf(3) * x1 * x1 + a) * (TWO * y1).modInverse(p)
         } else {
             (y2 - y1) * (x2 - x1).modInverse(p)
         }.mod(p)

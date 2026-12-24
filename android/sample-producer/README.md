@@ -5,7 +5,7 @@ A test app that acts like third-party apps posting live activities, so the Orbit
 
 | Producer | What it posts | Actions (`action` id) |
 |---|---|---|
-| `media` | `MediaSession` + MediaStyle notification (FGS `mediaPlayback`), 3 tracks with distinct 256x256 art | `media.play`, `media.pause`, `media.next`, `media.previous`, `media.seek` (`value` = ms), `media.stop` |
+| `media` | `MediaSession` + MediaStyle notification (FGS `mediaPlayback`), 3 tracks with distinct 256x256 art | `media.play`, `media.pause`, `media.next`, `media.previous`, `media.seek` (`value` = ms), `media.stop`, `media.capture` (`value` 0 or 1) |
 | `download` | Ongoing `progress` notification, 0 -> 100% over 60 s | `download.pause`, `download.resume`, `download.cancel` |
 | `timer` | Ongoing count-down chronometer (`when` = end time), 5 min | `timer.pause`, `timer.resume`, `timer.add_minute` |
 | `reply` | Ongoing message notification with a RemoteInput "Reply" action | `reply.send` (`text`) |
@@ -13,6 +13,10 @@ A test app that acts like third-party apps posting live activities, so the Orbit
 Every producer also takes `<name>.start` / `<name>.stop`. `timer.start` accepts an optional `value`
 (duration in ms). `media.stop` ends the player: the session is released and the notification removed.
 `media.previous` always goes to the previous track. When a track ends, playback moves to the next one.
+
+While playing, `media` sounds a quiet sine (peak -20 dBFS) of 440, 550 or 660 Hz for tracks 1 to 3, so a
+recording shows which track it came from. `media.capture` with `value` 0 forbids other apps to capture
+it (`ALLOW_CAPTURE_BY_NONE`, as some streaming apps do); 1, the default, allows it again.
 
 All notification actions are broadcast PendingIntents to `ActionReceiver`, so a listener can fire them
 with `PendingIntent.send()`. The media session's transport controls go through the same handlers.
@@ -64,8 +68,8 @@ I OrbitSample: event=download.complete state=download{active=false paused=false 
 
 ## Notes
 
-- The player loops a silent `AudioTrack` while playing. Android routes media keys only to the session of
-  the app that last produced audio, so without it `cmd media_session dispatch` would not reach the session.
+- Android routes media keys only to the session of the app that last produced audio, so without the
+  tone `cmd media_session dispatch` would not reach the session.
 - While download, timer or reply is active, `KeepAliveService` (FGS `dataSync`) keeps the process from
   being frozen in the background. It uses one producer's own notification, so no extra notification appears.
 - Each producer's notification has its own group key, so Android does not bundle them under one

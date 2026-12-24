@@ -70,6 +70,9 @@ NAVIGATION = "notif:com.google.android.apps.maps:navigation"
 
 DEMO_SAS = "042917"
 
+AUDIO_OFF = {"state": "off", "problem": None, "silentApp": None}
+AUDIO_DECLINED = "Declined on the phone"
+
 
 # --------------------------------------------------------------------------- PNG art
 
@@ -407,6 +410,11 @@ class MockOrbitd:
         self.reconnect_hold_s: float = 5.0
         # How long a dropped device stays "reconnecting" before going "offline" (orbitd: 15 s).
         self.reconnect_grace_s: float = 15.0
+        # What the phone's user answers to audio.start: True allows, False declines, None leaves it "asking".
+        self.audio_answer: bool | None = True
+        self.audio_answer_s: float = 0.1
+        self.audio_silent_app: str | None = None  # "silentApp" of the streams allowed from now on
+        self._audio_answers: dict[str, asyncio.TimerHandle] = {}
         self._reconnecting: dict[str, str | None] = {}  # device id -> transport to restore
         self._grace: dict[str, asyncio.TimerHandle] = {}
         # Called on the loop thread with each received {"method", "params"}.
@@ -445,6 +453,7 @@ class MockOrbitd:
                 "address": address,
                 "discovered": discovered,
                 "provisional": False,
+                "audio": dict(AUDIO_OFF),
             }
 
         self._devices.append(
@@ -486,6 +495,7 @@ class MockOrbitd:
                 "address": None,
                 "discovered": ["ble"],
                 "provisional": True,
+                "audio": dict(AUDIO_OFF),
             },
         ]
         if pairing_on_start:
@@ -750,7 +760,19 @@ class MockOrbitd:
             d["state"] = (
                 "reconnecting" if d["id"] in self._reconnecting else "connected" if d["connected"] else "offline"
             )
+            if "audio" in d and not self._can_stream(d):
+                d["audio"] = None
         return out
+
+    @staticmethod
+    def _can_stream(dev: dict) -> bool:
+        """The stored `audio` is what the phone's app can do; it is listed only over a paired LAN session."""
+        return bool(dev.get("audio") and dev["paired"] and dev["connected"] and dev["transport"] == "lan")
+
+    def _set_audio(self, dev: dict, state: str = "off", problem: str | None = None, silent_app: str | None = None):
+        if (answer := self._audio_answers.pop(dev["id"], None)) is not None:
+            answer.cancel()
+        dev["audio"] = {"state": state, "problem": problem, "silentApp": silent_app}
 
     def _visible_activities(self) -> list[dict]:
         """Connected devices' activities, plus a reconnecting device's last ones marked stale."""
@@ -828,6 +850,8 @@ class MockOrbitd:
             if dev is None or not dev["connected"]:
                 raise ValueError(f"{device_id} is not connected")
             self._reconnecting[device_id] = dev["transport"]
+            if self._can_stream(dev):
+                self._set_audio(dev)
             dev.update(connected=False, transport=None)
             self._grace[device_id] = self._loop.call_later(
                 self.reconnect_grace_s, lambda: self._mutate(lambda: self._end_reconnect(device_id))
@@ -872,6 +896,14 @@ class MockOrbitd:
     def set_devices(self, devices: list[dict]) -> None:
         devices = copy.deepcopy(devices)
         self._on_loop(lambda: self._mutate(lambda: setattr(self, "_devices", devices), force=("devices",)))
+
+    def set_audio(
+        self, device_id: str, state: str, *, problem: str | None = None, silent_app: str | None = None
+    ) -> None:
+        """The phone, or the link to it, changed its stream."""
+        self._on_loop(
+            lambda: self._mutate(lambda: self._set_audio(self._device(device_id), state, problem, silent_app))
+        )
 
     def set_activities(self, activities: list[dict]) -> None:
         """Replace all activities; scenario behaviours are dropped (generic handling only)."""
@@ -1116,7 +1148,7 @@ class MockOrbitd:
         return {"version": VERSION, "name": self._name, "deviceId": self._id, **self.status_extra}
 
     def _m_devices_list(self, params):
-        return copy.deepcopy(self._devices)
+        return self._listed_devices()
 
     def _m_pairing_list(self, params):
         return copy.deepcopy(self._pairings)
@@ -1160,6 +1192,7 @@ class MockOrbitd:
                     "address": address,
                     "discovered": [],
                     "provisional": False,
+                    "audio": dict(AUDIO_OFF),
                 }
                 self._devices.append(dev)
                 self._pairings.append(self._new_pairing(dev["id"], dev["name"]))
@@ -1192,6 +1225,8 @@ class MockOrbitd:
             dev = self._device(device_id)
             if dev is None:
                 raise ApiError("not_found", "unknown device")
+            if self._can_stream(dev):
+                self._set_audio(dev)
             dev["connected"] = False
             dev["transport"] = None
             self._end_reconnect(device_id)
@@ -1272,6 +1307,35 @@ class MockOrbitd:
         self._mutate(lambda: self._perform(act, action_id, value))
         return {"ok": True}
 
+    def _m_audio_start(self, params):
+        dev = self._device(self._str_param(params, "id"))
+        if dev is None:
+            raise ApiError("not_found", "unknown device")
+        if not dev["connected"]:
+            raise ApiError("not_connected", "phone offline")
+        if not dev["paired"]:
+            raise ApiError("not_paired", "device is not paired")
+        if not self._can_stream(dev):
+            raise ApiError("failed", "the phone's sound cannot be streamed here")
+        if dev["audio"]["state"] != "off":
+            return True
+        self._mutate(lambda: self._set_audio(dev, "asking"))
+        if self.audio_answer is not None:
+            allowed = ("on", None, self.audio_silent_app)
+            answer = allowed if self.audio_answer else ("off", AUDIO_DECLINED)
+            self._audio_answers[dev["id"]] = self._loop.call_later(
+                self.audio_answer_s, lambda: self._mutate(lambda: self._set_audio(dev, *answer))
+            )
+        return True
+
+    def _m_audio_stop(self, params):
+        dev = self._device(self._str_param(params, "id"))
+        if dev is None:
+            raise ApiError("not_found", "unknown device")
+        if self._can_stream(dev) and dev["audio"]["state"] != "off":
+            self._mutate(lambda: self._set_audio(dev))
+        return True
+
     _handlers = {
         "status": _m_status,
         "devices.list": _m_devices_list,
@@ -1283,6 +1347,8 @@ class MockOrbitd:
         "activities.list": _m_activities_list,
         "activities.action": _m_activities_action,
         "art.get": _m_art_get,
+        "audio.start": _m_audio_start,
+        "audio.stop": _m_audio_stop,
     }
 
     # ------------------------------------------------------------------ action effects

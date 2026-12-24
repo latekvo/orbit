@@ -215,6 +215,10 @@ class ApiServer:
                 return await d.api_action(params)
             case "art.get":
                 return d.api_art(params)
+            case "audio.start":
+                return await d.api_audio_start(params)
+            case "audio.stop":
+                return await d.api_audio_stop(params)
         raise ApiError("bad_request", f"unknown method {method!r}")
 
 

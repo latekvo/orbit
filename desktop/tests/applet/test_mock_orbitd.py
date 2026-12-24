@@ -12,8 +12,11 @@ import zlib
 
 import pytest
 from mock_orbitd import (
+    AUDIO_DECLINED,
+    AUDIO_OFF,
     DEMO_SAS,
     DOWNLOAD,
+    GALAXY_TAB,
     MESSAGE,
     PIXEL_7A,
     PIXEL_8,
@@ -157,6 +160,8 @@ def test_demo_devices_and_ids(client):
         "address": None,
         "discovered": ["ble"],
         "provisional": True,
+        "state": "offline",
+        "audio": None,
     }
     assert devices["Work Phone"]["connected"] is False
     assert devices["Pixel 7a"]["paired"] is False
@@ -441,3 +446,43 @@ def test_connect_provisional_ble_device_yields_real_id_and_pairing(mock, client)
     real = next(d for d in client.call("devices.list") if d["id"] == PIXEL_9_PRO)
     assert real["provisional"] is False and real["connected"] is True and real["transport"] == "ble"
     assert [p["deviceId"] for p in client.call("pairing.list")] == [PIXEL_9_PRO]
+
+
+def test_audio_asks_then_plays_until_stopped(mock, client):
+    def audio():
+        return next(d for d in mock.devices if d["id"] == PIXEL_8)["audio"]
+
+    client.subscribe()
+    mock.audio_answer_s, mock.audio_silent_app = 0.05, "Spotify"
+    assert audio() == AUDIO_OFF
+    assert client.call("audio.start", {"id": PIXEL_8}) is True
+    states = [next(d for d in e["data"]["devices"] if d["id"] == PIXEL_8)["audio"] for e in client.events]
+    assert states == [{**AUDIO_OFF, "state": "asking"}]
+    event = client.read()
+    assert event["event"] == "devices.changed"
+    assert audio() == {"state": "on", "problem": None, "silentApp": "Spotify"}
+    assert client.call("audio.stop", {"id": PIXEL_8}) is True
+    assert audio() == AUDIO_OFF
+
+    mock.audio_answer = False
+    client.call("audio.start", {"id": PIXEL_8})
+    time.sleep(0.2)
+    assert audio() == {"state": "off", "problem": AUDIO_DECLINED, "silentApp": None}
+
+    client.call("audio.start", {"id": PIXEL_8})
+    client.call("audio.stop", {"id": PIXEL_8})
+    time.sleep(0.2)
+    assert audio() == AUDIO_OFF  # the question was taken back: no answer
+
+
+def test_audio_needs_a_paired_lan_session(mock, client):
+    assert client.error("audio.start", {"id": GALAXY_TAB}) == "failed"
+    assert client.error("audio.start", {"id": WORK_PHONE}) == "not_connected"
+    assert client.error("audio.start", {"id": "0" * 32}) == "not_found"
+    assert client.call("audio.stop", {"id": GALAXY_TAB}) is True
+    mock.set_audio(PIXEL_8, "on")
+    mock.drop_device(PIXEL_8)
+    listed = {d["id"]: d["audio"] for d in client.call("devices.list")}
+    assert listed[PIXEL_8] is None and listed[GALAXY_TAB] is None
+    mock.restore_device(PIXEL_8)
+    assert next(d for d in mock.devices if d["id"] == PIXEL_8)["audio"] == AUDIO_OFF

@@ -154,3 +154,37 @@ async def test_interactive_prompt_handles_ctrl_c_and_ctrl_d(make_daemon, make_ph
     code, out = await asyncio.to_thread(_interactive_pair, daemon.api.path, b"\x03")  # Ctrl-C
     assert code == 130, out
     assert daemon.pairings_json()[0]["localAccepted"] is False
+
+
+async def test_audio_start_waits_for_the_phone(make_daemon, make_phone):
+    phone = await make_phone(auto_accept=True, audio="ignore")
+    opened = []
+
+    class Speaker:
+        def __init__(self, pull):
+            opened.append(self)
+
+        def close(self):
+            opened.remove(self)
+
+    daemon = await make_daemon(open_audio=Speaker)
+    code, out = await orbit(daemon, "audio", "start")
+    assert code == 1 and "no phones are connected" in out
+    assert (await orbit(daemon, "connect", f"127.0.0.1:{phone.port}"))[0] == 0
+    assert (await orbit(daemon, "pair", "--accept", "--timeout", "5"))[0] == 0
+
+    start = asyncio.ensure_future(orbit(daemon, "audio", "start"))
+    await phone.wait_event("audio", predicate=lambda e: e["state"] == "asking")
+    await asyncio.sleep(0.5)
+    assert not start.done()
+    phone.sound.start(phone.sessions[0])
+    code, out = await start
+    assert code == 0 and out.splitlines() == ["allow it on Fake Phone...", "playing the sound of Fake Phone"]
+    await until(lambda: opened)
+    assert "its sound plays here" in (await orbit(daemon, "devices"))[1]
+    assert (await orbit(daemon, "audio", "stop", "fake phone"))[0] == 0
+    await until(lambda: not opened)
+
+    phone.sound.answer = "decline"
+    code, out = await orbit(daemon, "audio", "start")
+    assert code == 1 and "Declined on the phone" in out
