@@ -59,9 +59,8 @@ def turn_on(say: Say, **options: Any) -> None:
         now = install.runs(job.name, version)
         if now and now.job == backend.label(job.name) and now.argv == job.argv:
             continue
-        backend.start(job.name)
-        if job.name == "orbitd":
-            install.wait_until_up("orbitd", version)
+        if backend.start(job.name):
+            install.wait_until_up(job.name, version, settle=0)
     if backend.state() == "blocked":
         raise SetupError(f"Orbit is switched off in {backend.where}; switch it on there")
 

@@ -1,8 +1,8 @@
 # Orbit
 
 See your phone's live activities - now playing, timers, downloads, navigation, calls - on your
-laptop, control them from there, and play the phone's sound on it. No server, no account, no Internet: devices talk directly
-over the local network (mDNS + TCP) or Bluetooth LE.
+laptop, control them from there, and play the phone's sound on it. No server, no account: devices talk directly
+over the local network (mDNS + TCP) or Bluetooth LE. Orbit uses the Internet only for its updates.
 
 ```
  Android phone                                   Laptop (Linux / macOS)
@@ -36,13 +36,45 @@ Needs Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 ```sh
 cd desktop
 uv sync --extra applet          # add --no-group qt where PySide6 has no wheels (e.g. Linux aarch64, glibc < 2.39)
-uv run orbitd --name "My Laptop" &   # the daemon; keep it running (login item / systemd user unit)
+uv run orbit autostart on --name "My Laptop"
+```
+
+This installs Orbit, starts it, and starts it again at every login.
+
+To run it from the checkout instead:
+
+```sh
+uv run orbitd --name "My Laptop" &   # the daemon
 uv run --extra applet orbit-applet & # tray / menu-bar icon
 uv run orbit-mpris &                  # Linux only: phone media in GNOME/KDE media controls
 ```
 
-On macOS the first BLE scan triggers a Bluetooth permission prompt for the terminal (or
-whatever launches `orbitd`); without it Orbit falls back to Wi-Fi only.
+On macOS the first start asks for Bluetooth and local network access, for **Orbit** once it is
+installed, else for the terminal. Without Bluetooth, Orbit uses Wi-Fi only.
+
+#### Install and start at login
+
+| Command | What |
+|---|---|
+| `orbit autostart on\|off\|status` | also **Start at login** in the applet's menu and under **Devices**. `off` leaves what runs now running |
+| `orbit install` | only install the checkout's Orbit, or replace the installed one with it |
+
+- The installed copy does not need the checkout. It is in `~/Library/Application Support/orbit/app`
+  (Linux: `~/.local/share/orbit`), with `orbit` linked into `~/.local/bin`.
+- `orbitd` is restarted whenever it ends, the applet only after a crash: **Quit Orbit** lasts until
+  the next login.
+- On macOS, Orbit can also be switched off in System Settings > General > Login Items. It has to be
+  switched on there again.
+- Logs: `~/Library/Logs/Orbit`, or `journalctl --user -u orbitd -u orbit-applet` on Linux.
+- `orbitd`, `orbit-applet` and `orbit-mpris` run once each; `--replace` ends the one that runs.
+- After removing or upgrading the Python that Orbit was installed with, run `uv run orbit install` again.
+
+#### Updating
+
+The installed Orbit looks for a new GitHub release when it starts and about once a day, and shows it
+in the applet. **Update**, or `orbit update`, downloads it, checks it and restarts Orbit. If the new
+version does not start, the old one is started again. **Not now** hides a version until a newer one is
+released. `orbit update --check` only looks. In a checkout, update with `git pull`.
 
 ### Phone (Android 10+)
 
@@ -77,9 +109,9 @@ git tag v0.2.0 && git push origin v0.2.0
 
 The `Release` workflow runs the tests and lint, builds the signed release APK with
 versionName `0.2.0` and versionCode `major*10000 + minor*100 + patch` (minor and patch stay
-below 100), and publishes the GitHub release with `orbit-companion-0.2.0.apk` attached. It signs
-with the `ORBIT_KEYSTORE_B64`, `ORBIT_KEYSTORE_PASSWORD`, `ORBIT_KEY_ALIAS` and
-`ORBIT_KEY_PASSWORD` secrets. Locally, `./gradlew :app:assembleRelease -PversionName=X.Y.Z`
+below 100), and publishes the GitHub release with `orbit-companion-0.2.0.apk`, the desktop wheel and
+its locked requirements attached. It signs with the `ORBIT_KEYSTORE_B64`, `ORBIT_KEYSTORE_PASSWORD`,
+`ORBIT_KEY_ALIAS` and `ORBIT_KEY_PASSWORD` secrets. Locally, `./gradlew :app:assembleRelease -PversionName=X.Y.Z`
 builds `app-release-unsigned.apk` unless `ORBIT_KEYSTORE` (a path) and the other three
 variables, or the `orbit.keystore`, `orbit.keystorePassword`, `orbit.keyAlias` and
 `orbit.keyPassword` Gradle properties, are set. To test the updater against a local server,

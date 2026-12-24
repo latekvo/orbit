@@ -225,11 +225,12 @@ def runs(name: str, version: Path) -> instance.Instance | None:
     return now if now and now.prefix and Path(now.prefix).resolve() == version.resolve() else None
 
 
-def wait_until_up(name: str, version: Path, before: int = 0, timeout: float | None = None) -> None:
+def wait_until_up(name: str, version: Path, before: int = 0, settle: float | None = None) -> None:
     """Until ``name`` runs from ``version`` and works: orbitd answers, a frontend stays.
     ``before``: the process it replaces."""
     what = "orbitd" if name == "orbitd" else f"the {name}"
-    deadline = time.monotonic() + (START_TIMEOUT if timeout is None else timeout)
+    settle = SETTLE if settle is None else settle
+    deadline = time.monotonic() + START_TIMEOUT
     seen: tuple[int, float] | None = None
     while time.monotonic() < deadline:
         if now := runs(name, version):
@@ -238,7 +239,7 @@ def wait_until_up(name: str, version: Path, before: int = 0, timeout: float | No
                     return
             elif not seen or seen[0] != now.pid:
                 seen = (now.pid, time.monotonic())
-            elif time.monotonic() - seen[1] > SETTLE:
+            elif time.monotonic() - seen[1] > settle:
                 return
         elif before and (other := instance.holder(lock_of(name))) and other.pid not in (0, before):
             raise SetupError(f"{what} of the new version ended right away")  # and the job started the old one

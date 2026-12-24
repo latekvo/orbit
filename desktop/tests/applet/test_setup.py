@@ -1,8 +1,10 @@
 """The applet's update notice and its "Start at login" setting."""
 
 import json
+import subprocess
 import sys
 import threading
+import time
 
 import pytest
 from PySide6.QtCore import Qt
@@ -185,3 +187,44 @@ def test_the_setting_survives_a_theme_change_and_is_in_the_menu(qtbot, make_tray
 def test_login_states():
     assert login_status("blocked", None, None) == ("Off in System Settings > Login Items", "muted")
     assert login_status("on", None, "no") == ("no", "error")
+
+
+# ---- being asked to end while starting -----------------------------------------------------
+
+ENDED_EARLY = """
+import os, signal, sys, time
+from orbit.applet import app
+
+def swallows(*_):
+    try:
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(1)
+    except BaseException:
+        pass
+    return 3
+
+app._run = swallows
+sys.exit(app.main(["--replace"]))
+"""
+
+ENDED_BEFORE_THE_LOOP = """
+import os, signal, sys
+from PySide6.QtWidgets import QApplication
+from orbit.applet import app
+
+loop = QApplication.exec
+def exec_(*_):
+    os.kill(os.getpid(), signal.SIGTERM)
+    return loop()
+
+QApplication.exec = exec_
+sys.exit(app.main(["--replace", "--quit-after", "5"]))
+"""
+
+
+@pytest.mark.parametrize("code", [ENDED_EARLY, ENDED_BEFORE_THE_LOOP])
+def test_ended_while_starting_is_a_clean_and_quick_exit(code):
+    """Its login job starts the applet again after any other exit code."""
+    started = time.monotonic()
+    assert subprocess.run([sys.executable, "-c", code], timeout=30).returncode == 0
+    assert time.monotonic() - started < 5

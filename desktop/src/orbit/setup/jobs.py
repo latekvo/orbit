@@ -81,7 +81,8 @@ class Launchd:
     def _loaded(self, name: str) -> bool:
         return bool(proc.run(["launchctl", "list", self.label(name)], check=False).strip())
 
-    def start(self, name: str) -> None:
+    def start(self, name: str) -> bool:
+        """Whether it is started now rather than at the next login."""
         service = f"{self.domain}/{self.label(name)}"
         if self._loaded(name):
             proc.run(["launchctl", "bootout", service], check=False)
@@ -90,6 +91,7 @@ class Launchd:
                 time.sleep(0.1)
         proc.run(["launchctl", "enable", service])
         proc.run(["launchctl", "bootstrap", self.domain, self.path(name)])
+        return True
 
     def restart(self, name: str) -> None:
         proc.run(["launchctl", "kickstart", "-k", f"{self.domain}/{self.label(name)}"])
@@ -183,10 +185,11 @@ class Systemd:
         except (OSError, ValueError, StopIteration):
             return None
 
-    def start(self, name: str) -> None:
+    def start(self, name: str) -> bool:
         if name != "orbitd" and not self._session():
-            return  # the next graphical login starts it
+            return False  # the next graphical login starts it
         self._ctl("restart", self.label(name))
+        return True
 
     def _session(self) -> bool:
         """Whether there is a desktop to show something on, with systemd knowing its display."""

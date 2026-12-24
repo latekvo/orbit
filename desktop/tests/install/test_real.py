@@ -4,6 +4,8 @@ import os
 import signal
 import time
 
+import pytest
+
 from .rig import MAC, NEW, OLD, until
 
 
@@ -36,8 +38,10 @@ def test_jobs_come_back_after_a_crash_but_not_after_quitting(rig):
     until("the applet is gone", lambda: not rig.holder("applet"))
     time.sleep(13)  # launchd starts a job again after 10 s at most
     assert not rig.holder("applet")
+    icons = rig.job_log("applet").count("tray icon created")
     rig.orbit("autostart", "on", installed=True)
-    until("the tray icon", lambda: "tray icon created" in rig.job_log("applet"))
+    assert rig.version_of("applet") == OLD
+    until("the tray icon", lambda: rig.job_log("applet").count("tray icon created") > icons)
     os.kill(rig.holder("applet").pid, signal.SIGTERM)
     time.sleep(13)
     assert not rig.holder("applet") and rig.holder("orbitd")
@@ -58,7 +62,7 @@ def test_off_keeps_it_running_and_on_again_restarts_nothing(rig):
     for name in ("applet", "orbitd"):
         rig.stop_job(name)
     until("both are gone", lambda: not rig.holder("orbitd") and not rig.holder("applet"))
-    assert not rig.loaded("orbitd") and not rig.loaded("applet")
+    until("no job is left", lambda: not rig.loaded("orbitd") and not rig.loaded("applet"))
     if MAC:
         assert not list((rig.root / "agents").iterdir())  # nothing for the next login to find
 
@@ -115,7 +119,8 @@ def test_a_killed_helper_leaves_the_old_version(rig, server, releases):
     rig.call("update.install")
     lock = rig.app / "install.lock"
     helper = until("the helper", lambda: rig.instance(lock))
-    until("the restart", lambda: (rig.status() or {}).get("update", {}).get("state") == "restarting", timeout=120)
+    progress = rig.app / "update.json"
+    until("the restart", lambda: '"restarting"' in progress.read_text(), timeout=120)
     os.kill(helper.pid, signal.SIGKILL)
     until("the old orbitd answers", lambda: (rig.status() or {}).get("version") == OLD, timeout=60)
     assert rig.current() == OLD
@@ -143,3 +148,25 @@ def test_an_orbit_started_by_hand_from_the_installed_copy_updates_too(rig, serve
     rig.orbit("update", installed=True)
     assert (rig.status()["version"], rig.status()["name"], rig.status()["ble"]) == (NEW, "My Laptop", "off")
     assert not rig.holder("orbitd").job and rig.current() == NEW
+
+
+@pytest.mark.skipif(MAC, reason="launchd only loads the jobs at a real login")
+def test_a_login_starts_it_only_while_it_is_on(rig):
+    """What a login does: default.target, and a desktop session that brings graphical-session.target."""
+    rig.turn_on()
+
+    def log_in_again():
+        rig.end_session()
+        for name in ("applet", "mpris", "orbitd"):
+            rig.stop_job(name)
+        until("nothing runs", lambda: not rig.holder("orbitd") and not rig.holder("applet"))
+        rig.start_session()
+
+    log_in_again()
+    for name in ("orbitd", "applet", "mpris"):
+        until(f"{name} runs", lambda n=name: rig.holder(n))
+
+    rig.orbit("autostart", "off", installed=True)
+    log_in_again()
+    time.sleep(3)
+    assert not any(rig.loaded(name) for name in ("orbitd", "applet", "mpris"))

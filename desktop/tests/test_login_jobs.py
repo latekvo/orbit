@@ -109,7 +109,7 @@ def test_systemd_starts_the_frontends_only_on_a_desktop(calls, monkeypatch):
     for k in jobs.DISPLAY:
         monkeypatch.delenv(k, raising=False)
     backend = Systemd()
-    backend.start("applet")
+    assert backend.start("applet") is False
     assert not [c for c in calls if "restart" in c]
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     backend.start("applet")

@@ -6,6 +6,7 @@ import argparse
 import ctypes
 import ctypes.util
 import logging
+import os
 import signal
 import sys
 from contextlib import nullcontext
@@ -69,7 +70,8 @@ def main(argv: list[str] | None = None) -> int:
     logs.setup(logging.DEBUG if args.verbose > 1 else logging.INFO, "%(asctime)s %(name)s %(levelname)s: %(message)s")
     socket_path = args.socket or default_socket_path()
     # Until Qt runs. Asked to end this early, the applet must still count as quit, or its login job restarts it.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # Not sys.exit: PySide swallows exceptions while it sets up its classes.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     # A screenshot is taken in a moment, next to the applet that runs.
     alone = nullcontext() if args.screenshot else only_one(frontend_lock("applet", socket_path), args.replace)
     try:
@@ -128,9 +130,12 @@ def _run(args: argparse.Namespace, socket_path: Path) -> int:
     if args.quit_after:
         QTimer.singleShot(int(args.quit_after * 1000), app.quit)
 
-    # Let Python see SIGINT/SIGTERM while Qt's loop runs.
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: app.quit())
+    def quit_on_signals():
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: app.quit())
+
+    QTimer.singleShot(0, quit_on_signals)  # quit() does nothing before the loop runs
+    # Let Python see the signals while Qt's loop runs.
     heartbeat = QTimer()
     heartbeat.timeout.connect(lambda: None)
     heartbeat.start(200)

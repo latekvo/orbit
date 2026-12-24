@@ -95,7 +95,8 @@ class Rig:
     def turn_on(self, version=OLD):
         """At login from the checkout, installed as ``version``."""
         self.orbit("autostart", "on", "--no-ble", "--no-mdns", version=version)
-        until("the applet runs", lambda: self.holder("applet"))
+        # Any other platform would show an icon in the real menu bar.
+        until("the applet runs offscreen", lambda: "platform=offscreen" in self.job_log("applet"))
 
     # ---- what runs -------------------------------------------------------------------------
 
@@ -110,7 +111,9 @@ class Rig:
 
     @staticmethod
     def instance(lock):
-        return instance.holder(lock)
+        h = instance.holder(lock)
+        # 0 while a program is just starting or ending; os.kill(0) would end pytest and all its children.
+        return h if h and h.pid else None
 
     def holder(self, name):
         return self.instance(self.config / ("orbitd.lock" if name == "orbitd" else f"orbitd.{name}.lock"))
@@ -153,6 +156,18 @@ class Rig:
             ["journalctl", "--user", "-u", self.label(name), "-o", "cat"], capture_output=True, text=True
         ).stdout
 
+    # ---- a desktop session (Linux) ---------------------------------------------------------
+
+    def start_session(self):
+        unit = Path.home() / ".config/systemd/user" / f"{self.prefix}.session.target"
+        unit.write_text("[Unit]\nBindsTo=graphical-session.target\n")
+        self._systemctl("daemon-reload")
+        done = self._systemctl("start", "default.target", unit.name)
+        assert done.returncode == 0, done.stderr
+
+    def end_session(self):
+        self._systemctl("stop", f"{self.prefix}.session.target", "graphical-session.target")
+
     def logs(self):
         for p in sorted((self.root / "logs").glob("*")) + sorted(self.root.glob("hand-*.log")):
             print(f"==== {p.name}\n{p.read_text()[-3000:]}")
@@ -165,6 +180,8 @@ class Rig:
                 self._systemctl("disable", self.label(name))
                 (Path.home() / ".config/systemd/user" / self.label(name)).unlink(missing_ok=True)
         if not MAC:
+            self.end_session()
+            (Path.home() / ".config/systemd/user" / f"{self.prefix}.session.target").unlink(missing_ok=True)
             self._systemctl("daemon-reload")
         for p in self.hand:
             if p.poll() is None:
