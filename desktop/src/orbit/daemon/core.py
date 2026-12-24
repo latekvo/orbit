@@ -5,12 +5,9 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import errno
-import fcntl
 import hashlib
 import ipaddress
 import logging
-import os
 import sys
 import time
 from asyncio import FIRST_COMPLETED
@@ -22,13 +19,15 @@ from typing import Any
 
 from .. import __version__
 from ..client import ApiError
-from ..paths import ensure_private_dir
+from ..instance import InstanceLock
+from ..paths import ensure_private_dir, orbitd_lock
 from ..proto import FrameStream, ProtocolError, device_id, initiate
 from ..store import PeerStore, PinnedPeer, load_or_create_identity
 from .api import AlreadyRunning
 from .audio import Output, Pull, open_speaker
 from .session import NO_RESPONSE, PROBE_RTTS, ActionNotSent, Session, WatchedReader, WatchedWriter
 from .timeconv import shift_local, to_local
+from .updates import Updates
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +70,6 @@ LAN_QUIET_WITH_BLE = 4.0
 LAN_CHECK = 2.0
 CLOCK_TICK = 2.0
 CLOCK_JUMP = 3.0
-LOCK_FILE = "orbitd.lock"
 
 Plan = tuple[float, Callable[[], Awaitable["Session"]]]  # (start offset, attempt) for Daemon._race
 
@@ -250,7 +248,8 @@ class Daemon:
         self._bg: set[asyncio.Task] = set()
         # Opening and closing sound outputs; never cancelled, so that none is left playing.
         self.audio_tasks: set[asyncio.Task] = set()
-        self._lock_fd: int | None = None
+        self._lock = InstanceLock(orbitd_lock(config_dir))
+        self.updates = Updates()
         self._ble_wake = asyncio.Event()
         self._clocks: tuple[float, float | None, float] | None = None
         for pin in self.store.peers.values():
@@ -260,14 +259,16 @@ class Daemon:
 
     async def start(self) -> None:
         self._lock_config()
+        # Before the API answers: "off" means switched off (setup/autostart.py keeps that for the login job).
+        self.lan_state = "starting" if self._use_mdns else "off"
+        self.ble_state = "starting" if self._use_ble else "off"
         try:
             await self.api.start()
         except BaseException:
-            self._unlock_config()
+            self._lock.release()
             raise
         log.info("orbitd %s: %s (%s), local API at %s", __version__, self.name, self.device_id, self.api.path)
         if self._use_mdns:
-            self.lan_state = "starting"
             await self._start_lan_once()
             if self._lan is None:
                 self._spawn(self._start_lan())
@@ -276,29 +277,16 @@ class Daemon:
         if self._use_ble:
             # In the background: starting can block on a macOS permission prompt, or fail until
             # Bluetooth is switched on.
-            self.ble_state = "starting"
             self._spawn(self._run_ble())
             self._spawn(self._ble_expiry())
         self.check_clocks()
         self._spawn(self._clock_watch())
+        self._spawn(self.updates.run())
 
     def _lock_config(self) -> None:
         """One orbitd per identity: a second one would open duplicate sessions to every phone."""
-        path = self.config_dir / LOCK_FILE
-        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as e:
-            os.close(fd)
-            if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
-                raise AlreadyRunning(f"another orbitd is already using {self.config_dir}") from None
-            raise
-        self._lock_fd = fd
-
-    def _unlock_config(self) -> None:
-        if self._lock_fd is not None:
-            os.close(self._lock_fd)
-            self._lock_fd = None
+        if not self._lock.acquire():
+            raise AlreadyRunning(f"another orbitd is already using {self.config_dir}")
 
     async def _start_lan_once(self) -> None:
         from .discovery import LanDiscovery
@@ -361,7 +349,7 @@ class Daemon:
         if self._ble:
             await self._ble.stop()
         await self.api.stop()
-        self._unlock_config()
+        self._lock.release()
 
     def _spawn(self, coro: Awaitable[Any]) -> asyncio.Task:
         task = asyncio.ensure_future(coro)
@@ -1372,4 +1360,5 @@ class Daemon:
             "lanError": self.lan_error,
             "ble": self.ble_state,
             "bleError": self.ble_error,
+            "update": self.updates.json(),
         }

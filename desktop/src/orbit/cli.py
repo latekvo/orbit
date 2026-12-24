@@ -9,11 +9,14 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
-from .client import ApiError, LocalClient
+from . import __version__
+from .client import ApiError, LocalClient, call_once
 from .daemon.timeconv import now_ms
+from .paths import bin_dir, socket_path
 
 
 def fmt_ms(ms: float) -> str:
@@ -381,6 +384,98 @@ async def cmd_watch(c: LocalClient, args: argparse.Namespace) -> None:
     raise ConnectionError("orbitd closed the connection")
 
 
+def cmd_install(args: argparse.Namespace) -> None:
+    from .setup import install
+
+    version = install.install(_step)
+    print(f"installed Orbit {version.name} in {version}")
+    link = bin_dir() / "orbit"
+    if not link.exists():
+        print(f"its command is {install.App.here().root / 'current' / 'bin' / 'orbit'}")
+    elif str(link.parent) not in os.environ.get("PATH", "").split(os.pathsep):
+        print(f"its command is {link} (that directory is not in PATH)")
+
+
+def cmd_autostart(args: argparse.Namespace) -> None:
+    from .setup import SetupError, autostart, jobs
+
+    if args.what == "status":
+        state = autostart.state()
+        if args.json:
+            print(json.dumps({"state": state}))
+        elif state == "blocked":
+            print(f"off (switched off in {jobs.backend().where})")
+        else:
+            print({"unsupported": "not supported here"}.get(state, state))
+        return
+
+    def step(text: str) -> None:
+        print(json.dumps({"step": text}), flush=True) if args.json else _step(text)
+
+    try:
+        if args.what == "on":
+            autostart.turn_on(step, name=args.name, no_mdns=args.no_mdns, no_ble=args.no_ble)
+        else:
+            autostart.turn_off()
+    except SetupError as e:
+        if not args.json:
+            raise
+        print(json.dumps({"error": str(e)}), flush=True)
+        sys.exit(1)
+    if args.json:
+        print(json.dumps({"state": autostart.state()}), flush=True)
+    elif args.what == "on":
+        print("Orbit starts at login, and runs now")
+    else:
+        print("Orbit does not start at login; what runs now goes on")
+
+
+def _step(text: str) -> None:
+    print(f"{text}...", flush=True)
+
+
+def cmd_update(args: argparse.Namespace) -> None:
+    path = Path(args.socket) if args.socket else socket_path()
+    try:
+        was = call_once(path, "status")["version"]
+    except OSError as e:
+        raise ConnectionError(f"cannot reach orbitd ({e}); is it running?") from None
+    version = call_once(path, "update.check")
+    if version is None:
+        print(f"Orbit {was} is up to date")
+        return
+    if args.check:
+        print(f"Orbit {version} is available (this is {was}); install it with: orbit update")
+        return
+    call_once(path, "update.install")
+    told = None
+    away = 0.0
+    while True:
+        try:
+            status = call_once(path, "status", timeout=5)
+            away = 0.0
+        except (OSError, ValueError):  # orbitd restarts
+            time.sleep(0.5)
+            away += 0.5
+            if away > UPDATE_AWAY:
+                raise ConnectionError("orbitd did not come back") from None
+            continue
+        update = status.get("update") or {}
+        if status["version"] == version and not update:
+            print(f"updated to Orbit {version}")
+            return
+        if update.get("state") == "failed":
+            raise ApiError("failed", f"the update to {version} failed: {update['error']}. Orbit {was} still runs")
+        if update.get("state") != told:
+            told = update.get("state")
+            if told and told != "available":
+                _step(told.capitalize())
+        time.sleep(0.5)
+
+
+UPDATE_AWAY = 150.0  # the helper gives the new orbitd a minute, and then the old one
+LOCAL_COMMANDS = {"install": cmd_install, "autostart": cmd_autostart, "update": cmd_update}
+
 COMMANDS = {
     "status": cmd_status,
     "devices": cmd_devices,
@@ -397,6 +492,7 @@ COMMANDS = {
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="orbit", description="Control orbitd, the Orbit desktop daemon.")
+    p.add_argument("--version", action="version", version=f"orbit {__version__}")
     p.add_argument("--socket", help="orbitd socket (default: $ORBIT_SOCKET or platform default)")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("status", help="daemon and device overview")
@@ -428,6 +524,15 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("device")
     s = sub.add_parser("watch", help="stream events")
     s.add_argument("--json", action="store_true", help="raw event JSON lines")
+    sub.add_parser("install", help="install this checkout's Orbit as a copy of its own")
+    s = sub.add_parser("autostart", help="start Orbit at login (installs it first)")
+    s.add_argument("what", choices=("on", "off", "status"))
+    s.add_argument("--name", help="on: device name shown on the phone (default: as it is now)")
+    s.add_argument("--no-mdns", action="store_true", help="on: run orbitd without mDNS discovery")
+    s.add_argument("--no-ble", action="store_true", help="on: run orbitd without Bluetooth")
+    s.add_argument("--json", action="store_true", help="progress and result as JSON lines")
+    s = sub.add_parser("update", help="update the installed Orbit to the latest release")
+    s.add_argument("--check", action="store_true", help="only say whether there is one")
     return p
 
 
@@ -444,9 +549,17 @@ async def run(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    from .setup import SetupError
+
     args = build_parser().parse_args(argv)
     try:
-        asyncio.run(run(args))
+        if command := LOCAL_COMMANDS.get(args.command):
+            command(args)
+        else:
+            asyncio.run(run(args))
+    except SetupError as e:
+        print(f"orbit: {e}", file=sys.stderr)
+        sys.exit(1)
     except ApiError as e:
         print(f"orbit: {e.code}: {e.message}", file=sys.stderr)
         sys.exit(1)
@@ -458,3 +571,7 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(2)
     except KeyboardInterrupt:
         sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

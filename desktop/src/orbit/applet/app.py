@@ -6,9 +6,15 @@ import argparse
 import ctypes
 import ctypes.util
 import logging
+import os
 import signal
 import sys
+from contextlib import nullcontext
 from pathlib import Path
+
+from .. import __version__, logs
+from ..instance import Unreplaceable, only_one
+from ..paths import frontend_lock
 
 log = logging.getLogger("orbit.applet")
 
@@ -20,6 +26,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         "--socket", type=Path, default=None, help=f"orbitd socket (default: $ORBIT_SOCKET or {default_socket_path()})"
     )
+    p.add_argument("--replace", action="store_true", help="end the applet that runs now and take its place")
+    p.add_argument("--version", action="version", version=f"orbit-applet {__version__}")
     p.add_argument("--theme", choices=["auto", "light", "dark"], default="auto")
     p.add_argument("--show-panel", action="store_true", help="open the panel on startup (debug)")
     p.add_argument(
@@ -56,19 +64,32 @@ def hide_dock_icon() -> bool:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = parse_args(argv)
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose > 1 else logging.INFO,
-        format="%(asctime)s %(name)s %(levelname)s: %(message)s",
-    )
+    from .model import default_socket_path
 
+    args = parse_args(argv)
+    logs.setup(logging.DEBUG if args.verbose > 1 else logging.INFO, "%(asctime)s %(name)s %(levelname)s: %(message)s")
+    socket_path = args.socket or default_socket_path()
+    # Until Qt runs. Asked to end this early, the applet must still count as quit, or its login job restarts it.
+    # Not sys.exit: PySide swallows exceptions while it sets up its classes.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    # A screenshot is taken in a moment, next to the applet that runs.
+    alone = nullcontext() if args.screenshot else only_one(frontend_lock("applet", socket_path), args.replace)
+    try:
+        with alone:
+            return _run(args, socket_path)
+    except Unreplaceable as e:
+        print(f"orbit-applet: {e}", file=sys.stderr)
+        return 1
+
+
+def _run(args: argparse.Namespace, socket_path: Path) -> int:
     from PySide6.QtCore import QTimer
     from PySide6.QtGui import QGuiApplication
     from PySide6.QtWidgets import QApplication
 
     from . import theme as themes
     from .client import DaemonClient
-    from .model import default_socket_path
+    from .login import LoginStart
     from .tray import TrayController
 
     QApplication.setApplicationName("Orbit")
@@ -86,12 +107,13 @@ def main(argv: list[str] | None = None) -> int:
         return t
 
     theme = apply_theme()
-    socket_path = args.socket or default_socket_path()
     log.info("platform=%s, theme=%s, socket=%s", app.platformName(), "dark" if theme.dark else "light", socket_path)
 
     client = DaemonClient(str(socket_path))
-    tray = TrayController(client, theme)
+    login = LoginStart(args.socket)
+    tray = TrayController(client, theme, login)
     tray.show()
+    login.refresh()
 
     def on_scheme_changed(*_):
         t = apply_theme()
@@ -108,9 +130,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.quit_after:
         QTimer.singleShot(int(args.quit_after * 1000), app.quit)
 
-    # Let Python see SIGINT/SIGTERM while Qt's loop runs.
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, lambda *_: app.quit())
+    def quit_on_signals():
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: app.quit())
+
+    QTimer.singleShot(0, quit_on_signals)  # quit() does nothing before the loop runs
+    # Let Python see the signals while Qt's loop runs.
     heartbeat = QTimer()
     heartbeat.timeout.connect(lambda: None)
     heartbeat.start(200)

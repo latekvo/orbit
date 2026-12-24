@@ -31,9 +31,11 @@ def main() -> None:
 
     from orbit.applet import theme as themes
     from orbit.applet.client import DaemonClient
+    from orbit.applet.login import LoginStart
     from orbit.applet.model import now_ms
     from orbit.applet.pairing import PairingDialog
     from orbit.applet.panel import Panel
+    from orbit.applet.tray import TrayController
 
     app = QApplication(["render"])
     app.setStyle("Fusion")
@@ -93,10 +95,55 @@ def main() -> None:
         panel.client.request("devices.connect", {"id": PIXEL_8})
         wait(200)
 
-    for scenario in ("demo", "sound", "stale", "crowded", "idle", "empty", "down"):
+    def save_update_states(panel, mock, mode: str) -> None:
+        for state in ("available", "downloading", "failed"):
+            mock.set_update("0.3.0", state, "GitHub is not reachable" if state == "failed" else None)
+            panel.client.refresh_status()
+            wait(300)
+            save(panel, f"update-{state}-{mode}")
+        mock.set_update("0.3.0")
+        panel.client.refresh_status()
+        panel.show_devices()
+        wait(300)
+        save(panel, f"update-devices-{mode}")
+
+    def save_login_states(panel, login, mode: str) -> None:
+        panel.show_devices()
+        wait(100)
+        for name, state, step, error in (
+            ("off", "off", None, None),
+            ("installing", "off", "Installing", None),
+            ("on", "on", None, None),
+            ("blocked", "blocked", None, None),
+            ("error", "off", None, "uv is missing. Install it from https://docs.astral.sh/uv/ and try again"),
+        ):
+            login.state, login.step, login.error = state, step, error
+            login.changed.emit()
+            wait(100)
+            save(panel, f"login-{name}-{mode}")
+        login.state, login.error = "on", None
+        login.changed.emit()
+        tray = TrayController(panel.client, panel.theme, login)
+        tray._rebuild_menu()
+        for name, step in (("", None), ("-installing", "Installing")):
+            login.step = step
+            login.changed.emit()
+            tray.menu.popup(panel.mapToGlobal(panel.rect().topRight()))
+            wait(200)
+            path = args.out / f"login-menu{name}-{mode}.png"
+            tray.menu.grab().save(str(path))
+            print(path)
+            tray.menu.hide()
+        login.step = None
+
+    for scenario in ("demo", "update", "login", "sound", "stale", "crowded", "idle", "empty", "down"):
         sock = str(Path(tempfile.mkdtemp(prefix="orb", dir="/tmp")) / "s.sock")
         mock = MockOrbitd(
-            sock, scenario={"down": "empty", "stale": "demo", "sound": "demo"}.get(scenario, scenario), evolve=False
+            sock,
+            scenario={"down": "empty"}.get(
+                scenario, "demo" if scenario in ("stale", "sound", "update", "login") else scenario
+            ),
+            evolve=False,
         )
         mock.reconnect_hold_s = 0.2
         if scenario != "down":
@@ -107,9 +154,18 @@ def main() -> None:
             app.setStyleSheet(themes.stylesheet(t))
             client = DaemonClient(sock)
             client.start()
-            panel = Panel(client, t, popup=False)
+            login = LoginStart(read_state=lambda: "on")
+            panel = Panel(client, t, popup=False, login=login)
             panel.show()
             wait(1200)
+            if scenario in ("update", "login"):
+                if scenario == "update":
+                    save_update_states(panel, mock, mode)
+                else:
+                    save_login_states(panel, login, mode)
+                panel.close()
+                client.stop()
+                continue
             if scenario == "sound":
                 save_sound_states(panel, mock, mode)
                 panel.close()

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from . import icons
 from .client import DaemonClient
+from .login import LoginStart
 from .model import bluetooth_problem, device_state, summary
 from .pairing import PairingManager
 from .panel import Panel, compute_panel_position
@@ -33,18 +34,26 @@ def tray_icon(theme: Theme) -> QIcon:
 
 
 class TrayController(QObject):
-    def __init__(self, client: DaemonClient, theme: Theme):
+    def __init__(self, client: DaemonClient, theme: Theme, login: LoginStart | None = None):
         super().__init__()
         self.client = client
         self.theme = theme
-        self.panel = Panel(client, theme)
+        self.login = login or LoginStart()
+        self.login.changed.connect(self._update_login_action)
+        self.login.failed.connect(self._on_login_failed)
+        self.panel = Panel(client, theme, login=self.login)
         self.pairing = PairingManager(client, theme)
         self.pairing.pairingStarted.connect(self._on_pairing_started)
         self.pairing.pairingFinished.connect(self._on_pairing_finished)
         self.pairing.pairingFailed.connect(self._on_pairing_failed)
 
         self.menu = QMenu()
+        self.login_action = QAction("Start at login", self)
+        self.login_action.setCheckable(True)
+        self.login_action.triggered.connect(self._on_login_clicked)
+        self._update_login_action()
         self.menu.aboutToShow.connect(self._rebuild_menu)
+        self.menu.aboutToShow.connect(self.login.refresh)
         self._rebuild_menu()
 
         self.tray = QSystemTrayIcon(tray_icon(theme))
@@ -75,7 +84,7 @@ class TrayController(QObject):
         visible = self.panel.isVisible()
         self.theme = theme
         old = self.panel
-        self.panel = Panel(self.client, theme)
+        self.panel = Panel(self.client, theme, login=self.login)
         old.hide()
         old.deleteLater()
         self.pairing.theme = theme
@@ -166,9 +175,26 @@ class TrayController(QObject):
         m.addAction("Pair new device...", lambda: self.show_panel(devices=True))
         m.addAction("Add device by address...", lambda: self.show_panel(devices=True, focus_address=True))
         m.addSeparator()
+        m.addAction(self.login_action)
         quit_action = QAction("Quit Orbit", m)
         quit_action.triggered.connect(QApplication.quit)
         m.addAction(quit_action)
+
+    # -- start at login --------------------------------------------------------------------
+
+    def _update_login_action(self) -> None:
+        login, act = self.login, self.login_action
+        act.setText(f"Start at login - {login.step.lower()}..." if login.step else "Start at login")
+        act.setChecked(login.on)
+        act.setEnabled(bool(login.state) and login.state != "unsupported" and not login.busy)
+
+    def _on_login_clicked(self) -> None:
+        # Qt has already flipped the check mark; `changed` puts it back until the state really changes.
+        self.login.set(not self.login.on)
+
+    def _on_login_failed(self, error: str) -> None:
+        if self.tray.isVisible() and QSystemTrayIcon.supportsMessages():
+            self.tray.showMessage("Orbit", f"Start at login: {error}", QSystemTrayIcon.MessageIcon.Warning, 6000)
 
     # -- pairing ---------------------------------------------------------------------------
 

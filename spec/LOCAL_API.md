@@ -26,7 +26,7 @@ Newline-delimited JSON, one object per line, UTF-8.
 
 | method | params | result |
 |---|---|---|
-| `status` | - | `{"version": "...", "name": "<this computer>", "deviceId": "...", "lan": "off" \| "starting" \| "browsing" \| "unavailable", "lanError": string \| null, "ble": "off" \| "starting" \| "scanning" \| "unavailable", "bleError": string \| null}` - `lan` is mDNS discovery: `"unavailable"` (e.g. UDP 5353 cannot be bound; `lanError` says why) is retried every 10 s, while BLE and manual addresses keep working. BLE `"unavailable"` (Bluetooth off, no adapter or no permission; `bleError` says why) is retried with backoff up to every 5 s; switching Bluetooth off while scanning also makes it `"unavailable"` until it is back on |
+| `status` | - | `{"version": "...", "name": "<this computer>", "deviceId": "...", "lan": "off" \| "starting" \| "browsing" \| "unavailable", "lanError": string \| null, "ble": "off" \| "starting" \| "scanning" \| "unavailable", "bleError": string \| null, "update": Update \| null}` - `lan` is mDNS discovery: `"unavailable"` (e.g. UDP 5353 cannot be bound; `lanError` says why) is retried every 10 s, while BLE and manual addresses keep working. BLE `"unavailable"` (Bluetooth off, no adapter or no permission; `bleError` says why) is retried with backoff up to every 5 s; switching Bluetooth off while scanning also makes it `"unavailable"` until it is back on |
 | `subscribe` | - | `true`; the connection then also receives events (below), starting with one of each |
 | `devices.list` | - | `[Device]` |
 | `devices.connect` | `{"id"}` or `{"host", "port"}` | `{"id": "<deviceId>"}` once the handshake completes (pairing may follow); always the real 32-hex id, also when `id` was provisional. An already connected device's session is first checked (it must answer within 4 s, else it is replaced). Answers within 12 s (else `timeout`, listing the addresses that failed) |
@@ -39,6 +39,9 @@ Newline-delimited JSON, one object per line, UTF-8.
 | `art.get` | `{"device", "key"}` | `{"mime", "data"}` (b64) |
 | `audio.start` | `{"id"}` | `true` once the phone was asked to stream its sound to this computer: the device's `audio` is `asking` by then, and shows what comes of it. `failed` when `audio` is null |
 | `audio.stop` | `{"id"}` | `true`, also when nothing was streaming |
+| `update.check` | - | looks for a release now: the version of a newer one (also a dismissed one), else null. `failed` when GitHub cannot be reached, or orbitd is not the installed copy (a git checkout) |
+| `update.install` | - | `true` once the update has started; follow it in `status`. orbitd restarts on the way, so this connection drops. `not_found` when there is no newer version, `failed` as above or when an update is under way |
+| `update.dismiss` | - | `true`; `status` hides this version until there is a newer one |
 
 Error codes: `bad_request`, `not_found`, `not_connected`, `not_paired`, `timeout`,
 `failed`.
@@ -119,6 +122,13 @@ phone announces new addresses, and when the computer wakes, with the activities 
 // the same device appearing via mDNS) the provisional entry disappears from devices.changed and
 // the device is listed under its real id; follow it via the devices.connect result or the
 // pairing's deviceId. Paired devices are never provisional.
+
+// Update: null when there is nothing newer, when it was dismissed, and in a git checkout
+{"version": "0.3.0",
+ "state": "available" | "downloading" | "installing" | "restarting" | "failed",
+ "error": null}                           // why it failed, for the user; "version" in status still runs
+// No event announces it: read status again (the applet does so with its heartbeat). orbitd looks for
+// releases at its start and about once a day.
 
 // Pairing (a session waiting for the user's confirmation)
 {"session": "<opaque>", "deviceId": "...", "name": "Pixel 8", "sas": "042917",

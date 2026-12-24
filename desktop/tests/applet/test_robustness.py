@@ -2,7 +2,7 @@
 
 import pytest
 from mock_orbitd import PIXEL_8
-from PySide6.QtCore import QPoint, QPointF, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QApplication, QLineEdit, QToolButton
 
@@ -259,6 +259,32 @@ def test_slow_connect_is_not_cut_short(qtbot, client, mock):
     client.request("devices.connect", {"id": PIXEL_8}, lambda r, e: results.append((r, e)))
     qtbot.waitUntil(lambda: bool(results), timeout=5000)
     assert results == [({"id": PIXEL_8}, None)]
+
+
+def test_requests_leave_no_timers_behind(qtbot, client, mock):
+    # The applet runs for weeks, and Qt takes minutes to quit with a few hundred thousand of them.
+    def timers():
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        return len(client.findChildren(QTimer))
+
+    qtbot.waitUntil(lambda: not client._pending, timeout=5000)
+    idle = timers()
+    answers = []
+    for _ in range(5):
+        client.request("status", callback=lambda r, e: answers.append(e))
+    qtbot.waitUntil(lambda: answers == [None] * 5, timeout=5000)
+    assert timers() == idle  # answered
+
+    client.probe_timeout_ms = 1
+    mock.method_delay_s["status"] = 0.3
+    client.request("status", callback=lambda r, e: answers.append(e["code"]), _probe=True)
+    qtbot.waitUntil(lambda: answers[5:] == [client_mod.ORBITD_UNRESPONSIVE], timeout=5000)
+    assert timers() == idle  # timed out
+
+    client.probe_timeout_ms = client_mod.PROBE_TIMEOUT_MS
+    client.request("status", _probe=True)
+    client.stop()
+    assert timers() == idle  # connection lost
 
 
 def _ink_columns(img, bg, inset):

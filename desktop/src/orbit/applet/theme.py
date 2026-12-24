@@ -114,7 +114,8 @@ QLabel[role="chrono"] {{ font-size: 22px; font-weight: 600; }}
 QLabel[role="time"] {{ color: {t.muted}; font-size: 11px; }}
 #panelStatus[role="error"] {{ font-size: 11px; }}
 QLabel[role="sas"] {{ font-size: 44px; font-weight: 700; letter-spacing: 4px; }}
-#card, #deviceRow {{ background: {t.card}; border: 1px solid {t.border}; border-radius: 12px; }}
+#card, #deviceRow, #loginRow, #updateNotice {{ background: {t.card}; border: 1px solid {t.border};
+    border-radius: 12px; }}
 QScrollArea, #scrollBody {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {t.track}; border-radius: 3px; min-height: 24px; }}

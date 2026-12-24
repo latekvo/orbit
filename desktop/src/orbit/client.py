@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import socket
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -21,6 +22,22 @@ class ApiError(Exception):
         super().__init__(f"{code}: {message}" if message else code)
         self.code = code
         self.message = message
+
+
+def call_once(path: Path, method: str, params: dict[str, Any] | None = None, timeout: float = CALL_TIMEOUT) -> Any:
+    """One blocking call on a connection of its own. ConnectionError if orbitd goes away before it answers."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(timeout)
+        s.connect(str(path))
+        s.sendall(json.dumps({"id": 1, "method": method, "params": params or {}}).encode() + b"\n")
+        with s.makefile("rb") as f:
+            line = f.readline()
+    if not line:
+        raise ConnectionError("orbitd closed the connection")
+    msg = json.loads(line)
+    if err := msg.get("error"):
+        raise ApiError(err.get("code", "failed"), err.get("message", ""))
+    return msg.get("result")
 
 
 class LocalClient:
