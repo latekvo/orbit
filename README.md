@@ -63,11 +63,20 @@ Or install `orbit-companion-<version>.apk` from the
 
 The app checks the latest GitHub release when opened (at most hourly) and from its background
 service about once a day. A newer version shows a card at the top of the app and an
-**Updates** notification. **Update** opens the APK in the browser: once it has downloaded,
-open it and confirm **Update**. The first time, Android asks you to allow the browser to
-install apps, and Chrome warns that the file might be harmful. A release updates an earlier
-release in place and keeps pairings; a build signed with another key (e.g. your own debug build)
-must be uninstalled first. **Not now** hides that version until a newer one is released.
+**Updates** notification that leads to it. **Update** downloads the APK, checks its size and
+SHA-256 against GitHub's and its version and signing key against the installed app, and
+installs it. Orbit then restarts in the background with its pairings and settings kept, and a
+notification says that it was updated. Nothing is installed without that tap. **Not now** hides
+the version until a newer one is released.
+
+- The first time, turn on Android's switch that lets Orbit install apps; the update continues
+  when you come back.
+- Android 10 and 11 ask you to confirm every update. Android 12 and later do not, except right
+  after another update.
+- If an update fails, the card says why and offers **Try again** and **Use browser**: open the
+  APK once the browser has downloaded it.
+- A build signed with another key (e.g. your own debug build) cannot update to a release.
+  Uninstall it first.
 
 ### Releasing
 
