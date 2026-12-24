@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import math
 import time
 from collections import OrderedDict
 from collections.abc import Callable
@@ -45,11 +46,6 @@ HEARTBEAT_MS = 5_000
 ART_CACHE_SIZE = 64
 
 
-def _discard(timer: QTimer) -> None:
-    timer.stop()
-    timer.deleteLater()  # its parent, the client, lives as long as the applet
-
-
 class DaemonClient(QObject):
     connectedChanged = Signal(bool)
     responsiveChanged = Signal(bool)
@@ -70,7 +66,7 @@ class DaemonClient(QObject):
         self.pairings: list[dict] = []
         self.activities: list[dict] = []
         self._next_id = 1
-        self._pending: dict[int, tuple[Callback | None, QTimer, bool]] = {}
+        self._pending: dict[int, tuple[Callback | None, float, bool]] = {}  # callback, deadline, probe
         self.timeouts_ms = dict(REQUEST_TIMEOUTS_MS)
         self.quick_timeout_ms = QUICK_TIMEOUT_MS
         self.probe_timeout_ms = PROBE_TIMEOUT_MS
@@ -88,6 +84,9 @@ class DaemonClient(QObject):
         self._sock.readyRead.connect(self._on_ready_read)
         self._retry = QTimer(self, singleShot=True)
         self._retry.timeout.connect(self._connect)
+        # One for all requests: a timer of its own for each would stay until the applet quits.
+        self._deadline = QTimer(self, singleShot=True)
+        self._deadline.timeout.connect(self._on_deadline)
         self._heartbeat = QTimer(self)
         self._heartbeat.setInterval(HEARTBEAT_MS)
         self._heartbeat.timeout.connect(self._ping)
@@ -171,8 +170,8 @@ class DaemonClient(QObject):
     def _set_disconnected(self) -> None:
         self._heartbeat.stop()
         pending, self._pending = self._pending, {}
-        for cb, timer, _ in pending.values():
-            _discard(timer)
+        self._deadline.stop()
+        for cb, _, _ in pending.values():
             if cb:
                 cb(None, {"code": ORBITD_LOST, "message": "lost the connection to orbitd"})
         was = self.connected
@@ -204,23 +203,32 @@ class DaemonClient(QObject):
         rid = self._next_id
         self._next_id += 1
         msg = {"id": rid, "method": method, "params": params or {}}
-        timer = QTimer(self, singleShot=True)
-        timer.timeout.connect(lambda: self._on_timeout(rid))
-        timer.start(self.probe_timeout_ms if _probe else self.timeouts_ms.get(method, self.quick_timeout_ms))
-        self._pending[rid] = (callback, timer, _probe)
+        timeout_ms = self.probe_timeout_ms if _probe else self.timeouts_ms.get(method, self.quick_timeout_ms)
+        self._pending[rid] = (callback, time.monotonic() + timeout_ms / 1000, _probe)
+        self._await_deadline()
         log.debug("-> %s", msg)
         self._sock.write(QByteArray(json.dumps(msg).encode() + b"\n"))
         self._sock.flush()
         return rid
 
+    def _await_deadline(self) -> None:
+        if self._pending:
+            left = min(deadline for _, deadline, _ in self._pending.values()) - time.monotonic()
+            self._deadline.start(max(0, math.ceil(left * 1000)))
+        else:
+            self._deadline.stop()
+
+    def _on_deadline(self) -> None:
+        now = time.monotonic()
+        for rid in [rid for rid, (_, deadline, _) in self._pending.items() if deadline <= now]:
+            self._on_timeout(rid)
+        self._await_deadline()
+
     def _on_timeout(self, rid: int) -> None:
         entry = self._pending.pop(rid, None)
-        if entry is None:
+        if entry is None or entry[0] is None:
             return
-        cb, timer, probe = entry
-        _discard(timer)
-        if cb is None:
-            return
+        cb, _, probe = entry
         unresponsive = {"code": ORBITD_UNRESPONSIVE, "message": "orbitd isn't responding"}
         if probe:
             cb(None, unresponsive)
@@ -260,8 +268,8 @@ class DaemonClient(QObject):
         entry = self._pending.pop(msg.get("id"), None) if isinstance(msg.get("id"), int) else None
         if entry is None:
             return
-        cb, timer, _ = entry
-        _discard(timer)
+        cb, _, _ = entry
+        self._await_deadline()
         if cb is None:
             if "error" in msg:
                 log.warning("request %s failed: %s", msg.get("id"), msg["error"])
