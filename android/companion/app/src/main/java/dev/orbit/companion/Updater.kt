@@ -41,7 +41,7 @@ class Updater private constructor(private val context: Context) {
         @Volatile var download: Download? = null
         @Volatile var session = -1
 
-        /** Android's own confirmation screen, and whether it was opened. */
+        /** Android's own confirmation screen. */
         @Volatile var confirmation: Intent? = null
         @Volatile var confirmationShown = false
         @Volatile var versionCode = 0L
@@ -51,7 +51,6 @@ class Updater private constructor(private val context: Context) {
     private var attempt: Attempt? = null
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Offered)
 
-    /** How far the update in [offer] is. */
     val state: StateFlow<UpdateState> = _state
 
     private val _updated = MutableStateFlow(prefs.getBoolean(KEY_UPDATED, false))
@@ -211,7 +210,6 @@ class Updater private constructor(private val context: Context) {
         }
     }
 
-    /** Fetches and verifies the APK. */
     private fun download(a: Attempt, apk: Apk): UpdateFailure? {
         installer.clean()
         if (!installer.fits(apk.size)) return UpdateFailure.SPACE
@@ -259,7 +257,6 @@ class Updater private constructor(private val context: Context) {
         if (!Orbit.get(context).uiVisible) notify("Orbit could not update", failure.text)
     }
 
-    /** Android's report on an install session. */
     fun onInstallStatus(intent: Intent) {
         val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
@@ -290,7 +287,6 @@ class Updater private constructor(private val context: Context) {
         }
     }
 
-    /** Opens Android's question whether to install. */
     fun confirm(screen: Activity) {
         val a = synchronized(lock) { attempt } ?: return
         a.confirmationShown = true
@@ -298,12 +294,12 @@ class Updater private constructor(private val context: Context) {
         screen.startActivity(a.confirmation ?: return)
     }
 
-    /** Opens the "install unknown apps" switch. Android may end this process when it is turned on. */
-    fun openSwitch(screen: Activity) = screen.startActivity(installer.switchIntent())
+    /** Android may end this process when the switch is turned on. */
+    val switchIntent: Intent get() = installer.switchIntent()
 
-    /** Waits for the switch again, for a screen that did so in a process that ended. */
+    /** Goes on waiting for the switch, for a screen that did so in a process that ended. */
     fun awaitSwitch() = synchronized(lock) {
-        if (_offer.value != null) _state.value = _state.value.after(UpdateEvent.Start(allowed = false, size = 0))
+        if (_offer.value != null && _state.value == UpdateState.Offered) _state.value = UpdateState.Disallowed
     }
 
     fun cancel() {

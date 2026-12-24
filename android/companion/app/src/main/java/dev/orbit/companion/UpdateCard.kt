@@ -1,6 +1,7 @@
 package dev.orbit.companion
 
 import android.app.Activity
+import android.content.Intent
 import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,16 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/** The offered update and how far it is. */
 @Composable
-fun UpdateCard(screen: Activity, updater: Updater, version: Version, state: UpdateState) {
+fun UpdateCard(screen: Activity, updater: Updater, version: Version, state: UpdateState, openSettings: (Intent) -> Unit) {
     when (state) {
         UpdateState.Offered -> UpdateCard("Update available: v$version (installed ${BuildConfig.VERSION_NAME})") {
             Buttons("Update" to updater::update, "Not now" to updater::dismiss)
         }
         UpdateState.Disallowed -> UpdateCard("Update available: v$version (installed ${BuildConfig.VERSION_NAME})") {
             Small("Android first needs you to allow Orbit to install apps. Turn that on in Settings, then come back here.")
-            Buttons("Open settings" to { updater.openSwitch(screen) }, "Cancel" to updater::cancel)
+            Buttons("Open settings" to { openSettings(updater.switchIntent) }, "Cancel" to updater::cancel)
         }
         is UpdateState.Downloading -> UpdateCard("Downloading v$version") {
             LinearProgressIndicator(

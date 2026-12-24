@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            update?.let { u -> item { UpdateCard(this@MainActivity, updater, u.version, updateState) } }
+            update?.let { u -> item { UpdateCard(this@MainActivity, updater, u.version, updateState, ::launch) } }
             if (updated && update == null) item { UpdatedCard(updater) }
             item {
                 Text("Orbit", style = MaterialTheme.typography.headlineMedium)

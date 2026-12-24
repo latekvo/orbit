@@ -23,7 +23,6 @@ class ApkInstaller(private val context: Context) {
     private val installer = pm.packageInstaller
     private val dir = File(context.cacheDir, "update")
 
-    /** Where the APK is downloaded to. */
     val file = File(dir, "orbit.apk")
 
     /** Android's "install unknown apps" switch for Orbit. */
@@ -63,7 +62,6 @@ class ApkInstaller(private val context: Context) {
     private fun identity(info: PackageInfo, certificates: Array<Signature>?) =
         AppIdentity(info.packageName, info.longVersionCode, certificates.orEmpty().map { sha256(it.toByteArray()).toHex() }.toSet())
 
-    /** Opens an install session for an APK of [size] bytes. */
     fun open(size: Long): Int {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
@@ -90,7 +88,6 @@ class ApkInstaller(private val context: Context) {
     }
 }
 
-/** Android's reports on an install session. */
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = Updater.get(context).onInstallStatus(intent)
 }

@@ -2,7 +2,6 @@ package dev.orbit.companion
 
 import android.content.pm.PackageInstaller
 
-/** How far the offered update is. */
 sealed interface UpdateState {
     data object Offered : UpdateState
 
@@ -10,8 +9,6 @@ sealed interface UpdateState {
     data object Disallowed : UpdateState
     data class Downloading(val bytes: Long, val total: Long) : UpdateState
     data object Installing : UpdateState
-
-    /** Android waits for the user to confirm. */
     data object Confirming : UpdateState
 
     /** [browser] tells whether an app opened the download in its place; null if not tried. */
@@ -73,7 +70,6 @@ enum class UpdateFailure(val text: String) {
 data class AppIdentity(val packageName: String, val versionCode: Long, val signers: Set<String>)
 
 object UpdateChecks {
-    /** What is wrong with a download of [size] bytes with [sha256] for [asset], if anything. */
     fun download(asset: Apk, size: Long, sha256: String): UpdateFailure? =
         UpdateFailure.DAMAGED.takeIf { size != asset.size || (asset.sha256 != null && sha256 != asset.sha256) }
 

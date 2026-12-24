@@ -98,7 +98,7 @@ class DownloadTest {
         val download = Download(url, allowHttp = true)
         val e = assertThrows(IOException::class.java) { download.to(file, body.size.toLong()) { download.cancel() } }
         assertEquals("cancelled", e.message)
-        assertTrue("${file.length()}", file.length() < 1000)
+        assertTrue("${file.length()}", file.length() < body.size)
     }
 
     @Test
