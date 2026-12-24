@@ -201,9 +201,9 @@ class AudioTest {
         link.session.sendAudio(ByteArray(0))
         waitFor("sender blocked on the link") { link.gate.blocked }
         link.gate.shut = false
-        // 500 ms of the oldest, and the marker that silence follows.
+        // 280 ms of the oldest, and the marker that silence follows.
         val got = link.untilPong()
-        assertEquals((1..25).map { it.toByte() }, got.dropLast(1).map { b64d(it.str("data")!!)[0] })
+        assertEquals((1..14).map { it.toByte() }, got.dropLast(1).map { b64d(it.str("data")!!)[0] })
         assertEquals("", got.last().str("data"))
         assertEquals(ResponderSession.State.PAIRED, link.session.state)
         // Written audio makes room again.

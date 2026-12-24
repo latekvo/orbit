@@ -16,22 +16,24 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.SystemClock
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Fake music player: a real [MediaSession] whose PlaybackState is truthful (position
  * extrapolates at speed 1 while playing) plus a MediaStyle notification owned by [MediaService].
- * A looping silent AudioTrack plays exactly while the state is playing: the system routes media
- * keys (`cmd media_session dispatch`, headset buttons) only to the session of the app that last
+ * A quiet tone sounds exactly while the state is playing. The system also needs it to route media
+ * keys (`cmd media_session dispatch`, headset buttons): they go to the session of the app that last
  * produced audio.
  * `previous` always goes to the previous track (no restart-current-track rule) so tests are deterministic.
  */
 class MediaProducer(private val ctx: Context) : Producer {
-    data class Track(val title: String, val artist: String, val album: String, val durationMs: Long, val color: Int)
+    data class Track(val title: String, val artist: String, val album: String, val durationMs: Long, val color: Int, val toneHz: Int)
 
     val tracks = listOf(
-        Track("Neon Tide", "The Parallax", "Signal Bloom", 215_000, 0xFF1DB954.toInt()),
-        Track("Paper Satellites", "Mira Kade", "Low Orbit", 242_000, 0xFFE8603C.toInt()),
-        Track("Glass Harbor", "Northbound Echo", "Tidelines", 168_000, 0xFF3C7BE8.toInt()),
+        Track("Neon Tide", "The Parallax", "Signal Bloom", 215_000, 0xFF1DB954.toInt(), 440),
+        Track("Paper Satellites", "Mira Kade", "Low Orbit", 242_000, 0xFFE8603C.toInt(), 550),
+        Track("Glass Harbor", "Northbound Echo", "Tidelines", 168_000, 0xFF3C7BE8.toInt(), 660),
     )
     private val art = HashMap<Int, Bitmap>()
 
@@ -44,7 +46,8 @@ class MediaProducer(private val ctx: Context) : Producer {
         private set
     var index = 0
         private set
-    private var silence: AudioTrack? = null
+    private var tone: AudioTrack? = null
+    private var capturable = true
     private var state = PlaybackState.STATE_NONE
     private var basePos = 0L
     private var baseAt = 0L
@@ -72,6 +75,10 @@ class MediaProducer(private val ctx: Context) : Producer {
                 setState(state, pos.coerceIn(0, track.durationMs))
             }
             "stop" -> stop()
+            "capture" -> {
+                capturable = (value ?: return "error(missing value)") != 0L
+                newTone()
+            }
             else -> return "error(unknown verb)"
         }
         return "ok"
@@ -90,10 +97,10 @@ class MediaProducer(private val ctx: Context) : Producer {
         s.setSessionActivity(Producers.openApp(ctx))
         s.isActive = true
         session = s
-        silence = silentTrack()
         active = true
         index = 0
         state = PlaybackState.STATE_PLAYING
+        newTone()
         basePos = 0
         baseAt = SystemClock.elapsedRealtime()
         publish(metadata = true)
@@ -108,8 +115,8 @@ class MediaProducer(private val ctx: Context) : Producer {
         session?.isActive = false
         session?.release()
         session = null
-        silence?.release()
-        silence = null
+        tone?.release()
+        tone = null
         active = false
         MediaService.instance?.dismiss()
         Producers.nm.cancel(notifId)
@@ -126,7 +133,13 @@ class MediaProducer(private val ctx: Context) : Producer {
         index = i
         basePos = 0
         baseAt = SystemClock.elapsedRealtime()
+        newTone()
         publish(metadata = true)
+    }
+
+    private fun newTone() {
+        tone?.release()
+        tone = toneTrack().also { if (playing) it.play() }
     }
 
     override fun tick() {
@@ -146,7 +159,7 @@ class MediaProducer(private val ctx: Context) : Producer {
 
     private fun publish(metadata: Boolean) {
         val s = session ?: return
-        silence?.let { if (playing) it.play() else it.pause() }
+        tone?.let { if (playing) it.play() else it.pause() }
         if (metadata) {
             s.setMetadata(
                 MediaMetadata.Builder()
@@ -200,34 +213,34 @@ class MediaProducer(private val ctx: Context) : Producer {
             else -> "state$state"
         }
         return "media{state=$st track=${index + 1}/${tracks.size} title=\"${track.title}\" artist=\"${track.artist}\" " +
-            "pos=${position()} dur=${track.durationMs} (${Producers.fmt(position())}/${Producers.fmt(track.durationMs)})}"
+            "pos=${position()} dur=${track.durationMs} (${Producers.fmt(position())}/${Producers.fmt(track.durationMs)}) tone=${track.toneHz}Hz capturable=$capturable}"
     }
 
-    private fun silentTrack(): AudioTrack {
-        val rate = 8000
-        val frames = rate // 1 s of 16-bit mono zeros, looped forever
+    /** A quiet sine at the track's [Track.toneHz], looped forever: 1 s holds a whole number of periods. */
+    private fun toneTrack(): AudioTrack {
+        val pcm = ShortArray(TONE_RATE) { (TONE_PEAK * sin(2 * PI * track.toneHz * it / TONE_RATE)).toInt().toShort() }
         val t = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .setAllowedCapturePolicy(if (capturable) AudioAttributes.ALLOW_CAPTURE_BY_ALL else AudioAttributes.ALLOW_CAPTURE_BY_NONE)
                     .build()
             )
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(rate)
+                    .setSampleRate(TONE_RATE)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
             .setTransferMode(AudioTrack.MODE_STATIC)
-            .setBufferSizeInBytes(frames * 2)
+            .setBufferSizeInBytes(pcm.size * 2)
             .build()
-        t.write(ShortArray(frames), 0, frames)
-        t.setLoopPoints(0, frames, -1)
+        t.write(pcm, 0, pcm.size)
+        t.setLoopPoints(0, pcm.size, -1)
         return t
     }
-
     /** 256x256 album art: per-track gradient with concentric rings and the album initials. */
     private fun artFor(i: Int): Bitmap = art.getOrPut(i) {
         val t = tracks[i]
@@ -250,5 +263,10 @@ class MediaProducer(private val ctx: Context) : Producer {
         val initials = t.album.split(' ').joinToString("") { it.take(1) }
         c.drawText(initials, 22f, size - 30f, p)
         bmp
+    }
+
+    private companion object {
+        const val TONE_RATE = 48_000
+        const val TONE_PEAK = 0.1 * Short.MAX_VALUE
     }
 }
