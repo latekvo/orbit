@@ -87,6 +87,7 @@ def _run(args: argparse.Namespace, socket_path: Path) -> int:
 
     from . import theme as themes
     from .client import DaemonClient
+    from .login import LoginStart
     from .tray import TrayController
 
     QApplication.setApplicationName("Orbit")
@@ -107,8 +108,10 @@ def _run(args: argparse.Namespace, socket_path: Path) -> int:
     log.info("platform=%s, theme=%s, socket=%s", app.platformName(), "dark" if theme.dark else "light", socket_path)
 
     client = DaemonClient(str(socket_path))
-    tray = TrayController(client, theme)
+    login = LoginStart(args.socket)
+    tray = TrayController(client, theme, login)
     tray.show()
+    login.refresh()
 
     def on_scheme_changed(*_):
         t = apply_theme()

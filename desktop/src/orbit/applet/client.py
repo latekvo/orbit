@@ -34,6 +34,7 @@ REQUEST_TIMEOUTS_MS = {
     "devices.disconnect": 20_000,
     "devices.forget": 20_000,
     "pairing.respond": 20_000,
+    "update.install": 40_000,  # may look for the release first
 }
 QUICK_TIMEOUT_MS = 5_000
 # After a timeout, a `status` ping tells a slow phone from an unresponsive orbitd.
@@ -120,6 +121,11 @@ class DaemonClient(QObject):
         if isinstance(result, dict) and result != self.status:
             self.status = result
             self.statusChanged.emit(result)
+
+    def refresh_status(self) -> None:
+        """Without waiting for the next heartbeat."""
+        if self.connected:
+            self._ping()
 
     def _ping(self) -> None:
         sent = time.monotonic()

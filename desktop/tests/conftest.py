@@ -7,11 +7,34 @@ import pytest
 from orbit.client import LocalClient
 from orbit.daemon.core import Daemon
 from orbit.fakephone import FakePhone
+from orbit.setup import proc
 
 try:
     import pytestqt  # noqa: F401
 except ImportError:  # synced with --no-group qt
     collect_ignore = ["applet"]
+
+
+@pytest.fixture(autouse=True)
+def isolated_setup(monkeypatch):
+    """No test may touch the user's own Orbit: its files, login jobs and socket all live in a temp dir here,
+    in subprocesses too, and launchctl and systemctl are refused. tests/install overrides this."""
+    root = Path(tempfile.mkdtemp(prefix="orbit-s", dir="/tmp"))
+    for name in ("CONFIG", "APP", "JOBS", "LOG", "BIN"):
+        monkeypatch.setenv(f"ORBIT_{name}_DIR", str(root / name.lower()))
+    monkeypatch.setenv("ORBIT_SOCKET", str(root / "config" / "orbitd.sock"))
+    monkeypatch.setenv("ORBIT_JOB_PREFIX", "dev.orbit.unittest")
+    monkeypatch.setenv("ORBIT_UPDATE_URL", "http://127.0.0.1:9/none")
+    monkeypatch.delenv("ORBIT_JOB", raising=False)
+    real = proc.run
+
+    def run(cmd, **kwargs):
+        assert Path(cmd[0]).name not in ("launchctl", "systemctl", "systemd-run"), f"a test ran the real {cmd}"
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(proc, "run", run)
+    yield root
+    shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.fixture

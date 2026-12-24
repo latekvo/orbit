@@ -405,7 +405,8 @@ class MockOrbitd:
         self.action_delay_s: float = 0.0
         self.method_delay_s: dict[str, float] = {}  # other methods answered this late
         self.fail_next: dict[str, dict] = {}  # method -> error answered once instead of a result
-        self.status_extra: dict[str, Any] = {}  # merged into the status result (e.g. "ble", "bleError")
+        # Merged into the status result (e.g. "ble", "bleError", "update").
+        self.status_extra: dict[str, Any] = {"update": None}
         # How long activities.action waits for a "reconnecting" device (orbitd: 5 s).
         self.reconnect_hold_s: float = 5.0
         # How long a dropped device stays "reconnecting" before going "offline" (orbitd: 15 s).
@@ -1147,6 +1148,23 @@ class MockOrbitd:
     def _m_status(self, params):
         return {"version": VERSION, "name": self._name, "deviceId": self._id, **self.status_extra}
 
+    def _m_update_check(self, params):
+        return (self.status_extra["update"] or {}).get("version")
+
+    def _m_update_install(self, params):
+        if self.status_extra["update"] is None:
+            raise ApiError("not_found", "there is no newer version")
+        self.set_update(self.status_extra["update"]["version"], "downloading")
+        return True
+
+    def _m_update_dismiss(self, params):
+        self.status_extra["update"] = None
+        return True
+
+    def set_update(self, version: str, state: str = "available", error: str | None = None) -> None:
+        """As orbitd reports an update in `status`."""
+        self.status_extra["update"] = {"version": version, "state": state, "error": error}
+
     def _m_devices_list(self, params):
         return self._listed_devices()
 
@@ -1349,6 +1367,9 @@ class MockOrbitd:
         "art.get": _m_art_get,
         "audio.start": _m_audio_start,
         "audio.stop": _m_audio_stop,
+        "update.check": _m_update_check,
+        "update.install": _m_update_install,
+        "update.dismiss": _m_update_dismiss,
     }
 
     # ------------------------------------------------------------------ action effects

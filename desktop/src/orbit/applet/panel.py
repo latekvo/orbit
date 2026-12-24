@@ -24,6 +24,7 @@ from shiboken6 import isValid
 from . import icons
 from .cards import ActivityCard, ArtView, ElidedLabel
 from .client import DaemonClient
+from .login import LoginRow, LoginStart
 from .model import (
     ORBITD_CODES,
     AudioProblems,
@@ -36,6 +37,7 @@ from .model import (
     parse_host_port,
     summary,
 )
+from .notice import UpdateNotice
 from .sound import SoundButton
 from .theme import Theme
 
@@ -403,7 +405,9 @@ class DeviceRow(QFrame):
 
 
 class DevicesPage(QWidget):
-    def __init__(self, client: DaemonClient, theme: Theme, parent: QWidget | None = None):
+    def __init__(
+        self, client: DaemonClient, theme: Theme, parent: QWidget | None = None, *, login: LoginStart | None = None
+    ):
         super().__init__(parent)
         self.client = client
         self.theme = theme
@@ -451,6 +455,12 @@ class DevicesPage(QWidget):
         self.message.hide()
         self.list.addWidget(self.message)
         self.list.addStretch(1)
+        self.login_row = LoginRow(login) if login else None
+        if self.login_row:  # below the list, so that it is in sight however many devices there are
+            box = QHBoxLayout()
+            box.setContentsMargins(10, 0, 10, 10)
+            box.addWidget(self.login_row)
+            lay.addLayout(box)
         self._msg_timer = QTimer(self, singleShot=True)
         self._msg_timer.timeout.connect(self.message.hide)
 
@@ -571,7 +581,7 @@ class DevicesPage(QWidget):
 class Panel(QWidget):
     """Frameless popover. Hides when it loses focus, like a menu-bar popover."""
 
-    def __init__(self, client: DaemonClient, theme: Theme, popup: bool = True):
+    def __init__(self, client: DaemonClient, theme: Theme, popup: bool = True, login: LoginStart | None = None):
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
         flags |= Qt.WindowType.Tool if popup else Qt.WindowType.Window
         self.popup = popup
@@ -582,6 +592,7 @@ class Panel(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, popup)
         self.client = client
         self.theme = theme
+        self.login = login
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -628,11 +639,16 @@ class Panel(QWidget):
         header.addWidget(self.sound)
         header.addWidget(self.devices_button)
         lay.addLayout(header)
+        self.update_notice = UpdateNotice(client)
+        self._notice_box = QHBoxLayout()
+        self._notice_box.setContentsMargins(10, 0, 10, 4)
+        self._notice_box.addWidget(self.update_notice)
+        lay.addLayout(self._notice_box)
 
         self.pages = QStackedWidget()
         self.activities_page = ActivitiesPage(client, theme)
         self.activities_page.openDevices.connect(self.show_devices)
-        self.devices_page = DevicesPage(client, theme)
+        self.devices_page = DevicesPage(client, theme, login=login)
         self.pages.addWidget(self.activities_page)
         self.pages.addWidget(self.devices_page)
         lay.addWidget(self.pages, 1)
@@ -661,6 +677,7 @@ class Panel(QWidget):
         ):
             sig.connect(self._update_header)
         client.activitiesChanged.connect(self._fit_height)
+        self.update_notice.resized.connect(self._fit_height)
         self.show_activities()
         self._update_header()
 
@@ -681,6 +698,8 @@ class Panel(QWidget):
         self.logo.hide()
         self.devices_button.hide()
         self.title.setText("Devices")
+        if self.login:
+            self.login.refresh()
         self._update_header()
         self._fit_height()
         if focus_address:
@@ -733,17 +752,19 @@ class Panel(QWidget):
         self.status.setFullText(text)
 
     def _fit_height(self, *_: Any) -> None:
+        notice = 0 if self.update_notice.isHidden() else self._notice_box.sizeHint().height() + 4
         if self.pages.currentWidget() is self.activities_page and self.activities_page.cards:
             body = self.activities_page.body
             body.adjustSize()
-            want = body.sizeHint().height() + 70
+            want = body.sizeHint().height() + 70 + notice
             self.resize(PANEL_WIDTH, max(160, min(want, PANEL_MAX_HEIGHT)))
             return
         elif self.pages.currentWidget() is self.devices_page:
-            want = 460
+            row = self.devices_page.login_row
+            want = 460 + (row.sizeHint().height() + 10 if row else 0)
         else:
             want = 340
-        self.resize(PANEL_WIDTH, max(300, min(want, PANEL_MAX_HEIGHT)))
+        self.resize(PANEL_WIDTH, max(300, min(want + notice, PANEL_MAX_HEIGHT)))
 
     # -- showing ---------------------------------------------------------------------------
 

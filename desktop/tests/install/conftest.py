@@ -11,6 +11,11 @@ if not os.environ.get("ORBIT_INSTALL"):
     collect_ignore_glob = ["test_*.py"]
 
 
+@pytest.fixture(autouse=True)
+def isolated_setup():
+    """These tests run the real launchctl or systemctl; Rig isolates them."""
+
+
 @pytest.fixture
 def rig():
     r = Rig()

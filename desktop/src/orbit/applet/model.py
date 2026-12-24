@@ -313,6 +313,48 @@ def bluetooth_problem(status: Mapping[str, Any], platform: str | None = None) ->
     return "Bluetooth isn't available", "Orbit keeps retrying and reaches phones over Wi-Fi meanwhile."
 
 
+@dataclass(frozen=True)
+class UpdateView:
+    """The panel's notice about a new version of Orbit."""
+
+    title: str
+    detail: str = ""
+    action: str = "Update"
+    busy: bool = False
+    reason: str = ""
+
+
+def update_view(status: Mapping[str, Any], connected: bool) -> UpdateView | None:
+    update = _fields(status.get("update"), texts=("version", "state", "error"))
+    version, state = update.get("version"), update.get("state")
+    if not version or not state:
+        return None
+    if state in ("downloading", "installing", "restarting"):
+        # Shown while orbitd restarts, too.
+        return UpdateView(f"Updating to Orbit {version}", f"{state.capitalize()}...", busy=True)
+    if not connected:
+        return None
+    if state == "failed":
+        still = f"Orbit {status.get('version')} still runs"
+        return UpdateView(f"Update to {version} failed", still, "Try again", reason=update.get("error", ""))
+    return UpdateView(f"Orbit {version} is available") if state == "available" else None
+
+
+def login_status(state: str, step: str | None, error: str | None) -> tuple[str, str]:
+    """The "Start at login" row's status line and its role."""
+    if step:
+        return f"{step}...", "muted"
+    if error:
+        return error, "error"
+    texts = {
+        "on": "On",
+        "off": "Off",
+        "blocked": "Off in System Settings > Login Items",
+        "unsupported": "Needs systemd",
+    }
+    return texts.get(state, "Checking..."), "muted"
+
+
 INT32_MAX = 2**31 - 1  # Qt's int range: slider and progress bar values
 
 
