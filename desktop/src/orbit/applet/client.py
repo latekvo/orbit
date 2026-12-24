@@ -45,6 +45,11 @@ HEARTBEAT_MS = 5_000
 ART_CACHE_SIZE = 64
 
 
+def _discard(timer: QTimer) -> None:
+    timer.stop()
+    timer.deleteLater()  # its parent, the client, lives as long as the applet
+
+
 class DaemonClient(QObject):
     connectedChanged = Signal(bool)
     responsiveChanged = Signal(bool)
@@ -167,7 +172,7 @@ class DaemonClient(QObject):
         self._heartbeat.stop()
         pending, self._pending = self._pending, {}
         for cb, timer, _ in pending.values():
-            timer.stop()
+            _discard(timer)
             if cb:
                 cb(None, {"code": ORBITD_LOST, "message": "lost the connection to orbitd"})
         was = self.connected
@@ -210,9 +215,12 @@ class DaemonClient(QObject):
 
     def _on_timeout(self, rid: int) -> None:
         entry = self._pending.pop(rid, None)
-        if entry is None or entry[0] is None:
+        if entry is None:
             return
-        cb, _, probe = entry
+        cb, timer, probe = entry
+        _discard(timer)
+        if cb is None:
+            return
         unresponsive = {"code": ORBITD_UNRESPONSIVE, "message": "orbitd isn't responding"}
         if probe:
             cb(None, unresponsive)
@@ -253,7 +261,7 @@ class DaemonClient(QObject):
         if entry is None:
             return
         cb, timer, _ = entry
-        timer.stop()
+        _discard(timer)
         if cb is None:
             if "error" in msg:
                 log.warning("request %s failed: %s", msg.get("id"), msg["error"])

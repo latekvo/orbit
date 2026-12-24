@@ -44,7 +44,8 @@ def until(what, check, timeout=30.0):
 class Rig:
     def __init__(self):
         self.root = Path(tempfile.mkdtemp(prefix="orbit-i", dir="/tmp"))
-        self.prefix = f"dev.orbit.test{os.getpid()}"
+        # Always the same: macOS never forgets the name of an app or a job.
+        self.prefix = "dev.orbit.test"
         self.config = self.root / "config"
         self.config.mkdir()
         self.app = self.root / "app dir"
